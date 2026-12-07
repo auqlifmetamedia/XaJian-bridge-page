@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react';
+import { safeFetchJson } from '../utils/api';
 import { XaJianLogo } from './XaJianLogo';
 
 interface AdminLoginViewProps {
@@ -33,15 +34,18 @@ export function AdminLoginView({
 
   useEffect(() => {
     let active = true;
-    fetch('/api/admin/auth-status')
-      .then((res) => res.json())
-      .then((data: AuthStatusResponse) => {
+    safeFetchJson<AuthStatusResponse>('/api/admin/auth-status')
+      .then(({ data }) => {
         if (!active) return;
         setNeedsInitialSetup(Boolean(data.needsInitialSetup));
       })
-      .catch(() => {
+      .catch((err) => {
         if (!active) return;
-        setError('Tidak dapat memeriksa status autentikasi server.');
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Tidak dapat memeriksa status autentikasi server.'
+        );
       })
       .finally(() => {
         if (active) setCheckingStatus(false);
@@ -69,14 +73,17 @@ export function AdminLoginView({
     setSubmitting(true);
     try {
       const endpoint = needsInitialSetup ? '/api/admin/setup' : '/api/admin/login';
-      const res = await fetch(endpoint, {
+      const { ok, status, data } = await safeFetchJson<{
+        token?: string;
+        adminEmail?: string;
+        error?: string;
+      }>(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), password }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        if (res.status === 409) {
+      if (!ok || !data.token) {
+        if (status === 409) {
           setNeedsInitialSetup(false);
         }
         throw new Error(data.error || 'Gagal masuk ke dasbor admin.');

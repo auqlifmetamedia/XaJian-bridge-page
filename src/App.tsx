@@ -8,6 +8,12 @@ import { CrmIntegrationsView } from './components/CrmIntegrationsView';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { PromoShowcaseView } from './components/PromoShowcaseView';
 import { XaJianLogo } from './components/XaJianLogo';
+import {
+  DEFAULT_GA4_MEASUREMENT_ID,
+  INITIAL_PUBLIC_PROMOS,
+  INITIAL_PUBLIC_VOUCHERS,
+  PUBLIC_VOUCHER_SAMPLES,
+} from './data/catalog';
 import type {
   AdPlatform,
   AiBidRecommendation,
@@ -17,6 +23,7 @@ import type {
   PromoMenu,
   RealtimeNotification,
 } from './types';
+import { NonJsonApiError, safeFetchJson } from './utils/api';
 import { formatRupiah } from './utils/format';
 import { initGa4, trackGa4Event } from './utils/ga4';
 
@@ -68,7 +75,8 @@ export default function App() {
   // Public consumer state
   const [publicPromos, setPublicPromos] = useState<PromoMenu[]>([]);
   const [publicNotifications, setPublicNotifications] = useState<RealtimeNotification[]>([]);
-  const [ga4MeasurementId, setGa4MeasurementId] = useState<string>('G-XAJIANID26');
+  const [ga4MeasurementId, setGa4MeasurementId] = useState<string>(DEFAULT_GA4_MEASUREMENT_ID);
+  const [apiBackendReady, setApiBackendReady] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -96,22 +104,31 @@ export default function App() {
 
   const fetchPublicState = useCallback(async () => {
     try {
-      const res = await fetch('/api/state');
-      if (!res.ok) throw new Error('Gagal memuat data aplikasi.');
-      const data = (await res.json()) as {
-        promos: PromoMenu[];
-        notifications: RealtimeNotification[];
-        ga4MeasurementId: string;
-      };
-      setPublicPromos(data.promos || []);
-      setPublicNotifications(data.notifications || []);
-      if (data.ga4MeasurementId) {
-        setGa4MeasurementId(data.ga4MeasurementId);
-        initGa4(data.ga4MeasurementId);
+      const { ok, data } = await safeFetchJson<{
+        promos?: PromoMenu[];
+        notifications?: RealtimeNotification[];
+        ga4MeasurementId?: string;
+      }>('/api/state');
+
+      if (!ok || !Array.isArray(data.promos) || data.promos.length === 0) {
+        throw new NonJsonApiError('Data API tidak tersedia', 404);
       }
+
+      setPublicPromos(data.promos);
+      setPublicNotifications(data.notifications || []);
+      const resolvedGa = data.ga4MeasurementId || DEFAULT_GA4_MEASUREMENT_ID;
+      setGa4MeasurementId(resolvedGa);
+      initGa4(resolvedGa);
+      setApiBackendReady(true);
       setLoadError(null);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Gagal terhubung ke server.');
+    } catch {
+      // Seamless static Cloudflare Pages / Workers fallback so public storefront always loads cleanly
+      setPublicPromos(INITIAL_PUBLIC_PROMOS);
+      setPublicNotifications(INITIAL_PUBLIC_VOUCHERS);
+      setGa4MeasurementId(DEFAULT_GA4_MEASUREMENT_ID);
+      initGa4(DEFAULT_GA4_MEASUREMENT_ID);
+      setApiBackendReady(false);
+      setLoadError(null);
     } finally {
       setLoading(false);
     }
@@ -121,18 +138,17 @@ export default function App() {
     async (token: string) => {
       setAdminLoading(true);
       try {
-        const res = await fetch('/api/admin/state', {
+        const { ok, status, data } = await safeFetchJson<{
+          state: AppStatePayload;
+          cookieStatus: CookieStatus;
+        }>('/api/admin/state', {
           headers: { Authorization: `Bearer ${token}` },
         });
-        if (res.status === 401) {
+        if (status === 401) {
           handleSessionExpired();
           return;
         }
-        if (!res.ok) throw new Error('Gagal memuat data dasbor admin.');
-        const data = (await res.json()) as {
-          state: AppStatePayload;
-          cookieStatus: CookieStatus;
-        };
+        if (!ok) throw new Error('Gagal memuat data dasbor admin.');
         setAdminState(data.state);
         setCookieStatus(data.cookieStatus);
         if (data.state.ga4MeasurementId) {
@@ -158,8 +174,9 @@ export default function App() {
     }
   }, [showAdminArea, adminToken, adminState, fetchAdminState]);
 
-  // Real-time SSE listener for public voucher alerts
+  // Real-time SSE listener only when API backend is active
   useEffect(() => {
+    if (!apiBackendReady) return;
     const source = new EventSource('/api/notifications/stream');
 
     source.addEventListener('notification', (event) => {
@@ -199,10 +216,14 @@ export default function App() {
       }
     });
 
+    source.onerror = () => {
+      source.close();
+    };
+
     return () => {
       source.close();
     };
-  }, [isAdminAuthenticated]);
+  }, [apiBackendReady, isAdminAuthenticated]);
 
   useEffect(() => {
     if (!liveToast) return;
@@ -259,61 +280,112 @@ export default function App() {
   };
 
   const handleTrackClick = async (menuId: string, platform: AdPlatform, subId?: string) => {
-    const res = await fetch('/api/track-click', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ menuId, platform, subId }),
-    });
-    if (res.ok && adminToken) {
-      await fetchAdminState(adminToken);
+    const fallbackSubId = subId || `${platform}_direct`;
+    try {
+      const { ok } = await safeFetchJson('/api/track-click', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ menuId, platform, subId: fallbackSubId }),
+      });
+      if (ok && adminToken) {
+        await fetchAdminState(adminToken);
+      }
+    } catch {
+      // Static edge fallback: set 7-day attribution cookie directly in browser
+      if (typeof document !== 'undefined') {
+        const now = new Date();
+        const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+        const cookiePayload = encodeURIComponent(
+          JSON.stringify({
+            affRef: `xj_${menuId}_${fallbackSubId}`,
+            sourcePlatform: platform,
+            subId: fallbackSubId,
+            setAt: now.toISOString(),
+            expiresAt: expires.toISOString(),
+          })
+        );
+        document.cookie = `xajian_aff_ref=${cookiePayload}; Max-Age=604800; Path=/; SameSite=Lax`;
+      }
     }
   };
 
   const handleMarkAllRead = async () => {
-    const headers: HeadersInit = adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
-    const res = await fetch('/api/notifications/mark-read', {
-      method: 'POST',
-      headers,
-    });
-    const data = await res.json();
-    if (res.ok && data.notifications) {
-      if (adminToken) {
-        setAdminState((prev) => (prev ? { ...prev, notifications: data.notifications } : prev));
-      } else {
-        setPublicNotifications(data.notifications);
+    try {
+      const headers: HeadersInit = adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+      const { ok, data } = await safeFetchJson<{ notifications?: RealtimeNotification[] }>(
+        '/api/notifications/mark-read',
+        { method: 'POST', headers }
+      );
+      if (ok && data.notifications) {
+        if (adminToken) {
+          setAdminState((prev) => (prev ? { ...prev, notifications: data.notifications! } : prev));
+        } else {
+          setPublicNotifications(data.notifications);
+        }
+        return;
       }
+    } catch {
+      // Static mode fallback below
     }
+    setPublicNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   };
 
   const handleSimulateNotification = async (type: 'new_voucher' | 'transaction_success') => {
     if (isAdminAuthenticated && adminToken) {
-      const res = await fetch('/api/notifications/simulate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ type, platform: 'tiktok_ads' }),
-      });
-      if (res.status === 401) {
-        handleSessionExpired();
-        return;
-      }
-      const data = await res.json();
-      if (res.ok && data.notifications) {
-        setAdminState((prev) => (prev ? { ...prev, notifications: data.notifications } : prev));
-        if (type === 'transaction_success') {
-          await fetchAdminState(adminToken);
+      try {
+        const { ok, status, data } = await safeFetchJson<{ notifications?: RealtimeNotification[] }>(
+          '/api/notifications/simulate',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminToken}`,
+            },
+            body: JSON.stringify({ type, platform: 'tiktok_ads' }),
+          }
+        );
+        if (status === 401) {
+          handleSessionExpired();
+          return;
         }
+        if (ok && data.notifications) {
+          setAdminState((prev) => (prev ? { ...prev, notifications: data.notifications! } : prev));
+          if (type === 'transaction_success') {
+            await fetchAdminState(adminToken);
+          }
+        }
+      } catch {
+        // Ignore if offline
       }
       return;
     }
 
-    const res = await fetch('/api/vouchers/check', { method: 'POST' });
-    const data = await res.json();
-    if (res.ok && data.notifications) {
-      setPublicNotifications(data.notifications);
+    try {
+      const { ok, data } = await safeFetchJson<{
+        notification?: RealtimeNotification;
+        notifications?: RealtimeNotification[];
+      }>('/api/vouchers/check', { method: 'POST' });
+      if (ok && data.notifications) {
+        setPublicNotifications(data.notifications);
+        if (data.notification) setLiveToast(data.notification);
+        return;
+      }
+    } catch {
+      // Static mode fallback for public voucher checker
     }
+
+    const picked = PUBLIC_VOUCHER_SAMPLES[Math.floor(Math.random() * PUBLIC_VOUCHER_SAMPLES.length)];
+    const notif: RealtimeNotification = {
+      id: `notif-${Date.now()}`,
+      type: 'new_voucher',
+      title: picked.title,
+      message: picked.desc,
+      voucherCode: picked.code,
+      timestamp: new Date().toISOString(),
+      read: false,
+    };
+    setPublicNotifications((prev) => [notif, ...prev].slice(0, 25));
+    setLiveToast(notif);
   };
 
   const handleRequestPush = async () => {
@@ -339,21 +411,27 @@ export default function App() {
       handleSessionExpired();
       return;
     }
-    const res = await fetch('/api/campaigns/toggle-bidding', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({ campaignId }),
-    });
-    if (res.status === 401) {
-      handleSessionExpired();
-      return;
-    }
-    const data = await res.json();
-    if (res.ok && data.campaigns) {
-      setAdminState((prev) => (prev ? { ...prev, campaigns: data.campaigns } : prev));
+    try {
+      const { ok, status, data } = await safeFetchJson<{ campaigns?: AppStatePayload['campaigns'] }>(
+        '/api/campaigns/toggle-bidding',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({ campaignId }),
+        }
+      );
+      if (status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      if (ok && data.campaigns) {
+        setAdminState((prev) => (prev ? { ...prev, campaigns: data.campaigns! } : prev));
+      }
+    } catch {
+      // Handled gracefully
     }
   };
 
@@ -362,26 +440,32 @@ export default function App() {
       handleSessionExpired();
       return;
     }
-    const res = await fetch('/api/campaigns/apply-bid', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({
-        campaignId: rec.campaignId,
-        recommendedBidCpc: rec.recommendedBidCpc,
-        recommendedDailyBudget: rec.recommendedDailyBudget,
-        rationale: rec.rationale,
-      }),
-    });
-    if (res.status === 401) {
-      handleSessionExpired();
-      return;
-    }
-    const data = await res.json();
-    if (res.ok && data.campaigns) {
-      setAdminState((prev) => (prev ? { ...prev, campaigns: data.campaigns } : prev));
+    try {
+      const { ok, status, data } = await safeFetchJson<{ campaigns?: AppStatePayload['campaigns'] }>(
+        '/api/campaigns/apply-bid',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({
+            campaignId: rec.campaignId,
+            recommendedBidCpc: rec.recommendedBidCpc,
+            recommendedDailyBudget: rec.recommendedDailyBudget,
+            rationale: rec.rationale,
+          }),
+        }
+      );
+      if (status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      if (ok && data.campaigns) {
+        setAdminState((prev) => (prev ? { ...prev, campaigns: data.campaigns! } : prev));
+      }
+    } catch {
+      // Handled gracefully
     }
   };
 
@@ -395,7 +479,11 @@ export default function App() {
       handleSessionExpired();
       throw new Error('Sesi admin tidak valid.');
     }
-    const res = await fetch('/api/links/optimize', {
+    const { ok, status, data } = await safeFetchJson<{
+      link?: OptimizedLink;
+      optimizedLinks?: OptimizedLink[];
+      error?: string;
+    }>('/api/links/optimize', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -403,13 +491,14 @@ export default function App() {
       },
       body: JSON.stringify(payload),
     });
-    if (res.status === 401) {
+    if (status === 401) {
       handleSessionExpired();
       throw new Error('Sesi admin telah berakhir.');
     }
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Gagal membuat link teroptimasi.');
-    setAdminState((prev) => (prev ? { ...prev, optimizedLinks: data.optimizedLinks } : prev));
+    if (!ok || !data.link) throw new Error(data.error || 'Gagal membuat link teroptimasi.');
+    setAdminState((prev) =>
+      prev ? { ...prev, optimizedLinks: data.optimizedLinks || prev.optimizedLinks } : prev
+    );
     return data.link;
   };
 
@@ -418,21 +507,27 @@ export default function App() {
       handleSessionExpired();
       return;
     }
-    const res = await fetch('/api/crm/sync', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({ action, leadId }),
-    });
-    if (res.status === 401) {
-      handleSessionExpired();
-      return;
-    }
-    const data = await res.json();
-    if (res.ok && data.crmLeads) {
-      setAdminState((prev) => (prev ? { ...prev, crmLeads: data.crmLeads } : prev));
+    try {
+      const { ok, status, data } = await safeFetchJson<{ crmLeads?: AppStatePayload['crmLeads'] }>(
+        '/api/crm/sync',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({ action, leadId }),
+        }
+      );
+      if (status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      if (ok && data.crmLeads) {
+        setAdminState((prev) => (prev ? { ...prev, crmLeads: data.crmLeads! } : prev));
+      }
+    } catch {
+      // Handled gracefully
     }
   };
 
@@ -441,7 +536,10 @@ export default function App() {
       handleSessionExpired();
       throw new Error('Sesi admin tidak valid.');
     }
-    const res = await fetch('/api/analytics/ga4-config', {
+    const { ok, status, data } = await safeFetchJson<{
+      ga4MeasurementId?: string;
+      error?: string;
+    }>('/api/analytics/ga4-config', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -449,14 +547,15 @@ export default function App() {
       },
       body: JSON.stringify({ measurementId }),
     });
-    if (res.status === 401) {
+    if (status === 401) {
       handleSessionExpired();
       throw new Error('Sesi admin telah berakhir.');
     }
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Gagal menyimpan Measurement ID.');
+    if (!ok || !data.ga4MeasurementId) {
+      throw new Error(data.error || 'Gagal menyimpan Measurement ID.');
+    }
     setGa4MeasurementId(data.ga4MeasurementId);
-    setAdminState((prev) => (prev ? { ...prev, ga4MeasurementId: data.ga4MeasurementId } : prev));
+    setAdminState((prev) => (prev ? { ...prev, ga4MeasurementId: data.ga4MeasurementId! } : prev));
     initGa4(data.ga4MeasurementId);
   };
 

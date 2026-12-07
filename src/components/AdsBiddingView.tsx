@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Bot, Check, Copy, ExternalLink, Link2, RefreshCw, SlidersHorizontal, Zap } from 'lucide-react';
 import type { AdCampaign, AdPlatform, AiBidRecommendation, OptimizedLink, PromoMenu } from '../types';
+import { safeFetchJson } from '../utils/api';
 import { formatNumberId, formatPlatformLabel, formatRupiah } from '../utils/format';
 import { trackGa4Event } from '../utils/ga4';
 
@@ -46,19 +47,21 @@ export function AdsBiddingView({
     setOptimizingAi(true);
     setAiError(null);
     try {
-      const res = await fetch('/api/ai/optimize-bidding', {
+      const { ok, status, data } = await safeFetchJson<{
+        recommendations?: AiBidRecommendation[];
+        error?: string;
+      }>('/api/ai/optimize-bidding', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
         },
       });
-      if (res.status === 401) {
+      if (status === 401) {
         onSessionExpired();
         return;
       }
-      const data = await res.json();
-      if (!res.ok) {
+      if (!ok) {
         throw new Error(data.error || 'Gagal menjalankan analisis bidding AI.');
       }
       setRecommendations(data.recommendations || []);

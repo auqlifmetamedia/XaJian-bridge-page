@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, Copy, ExternalLink, FileText, RefreshCw, Search, Video } from 'lucide-react';
 import type { GeneratedTrendContent, PromoMenu } from '../types';
+import { safeFetchJson } from '../utils/api';
 import { formatRupiah } from '../utils/format';
 import { trackGa4Event } from '../utils/ga4';
 
@@ -26,7 +27,10 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
     setGenerating(true);
     setError(null);
     try {
-      const res = await fetch('/api/ai/generate-content', {
+      const { ok, status, data } = await safeFetchJson<{
+        content?: GeneratedTrendContent;
+        error?: string;
+      }>('/api/ai/generate-content', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -34,12 +38,11 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
         },
         body: JSON.stringify({ topic, targetPlatform, city, promoMenuId }),
       });
-      if (res.status === 401) {
+      if (status === 401) {
         onSessionExpired();
         return;
       }
-      const data = await res.json();
-      if (!res.ok) {
+      if (!ok || !data.content) {
         throw new Error(data.error || 'Gagal mendeteksi tren dan membuat konten.');
       }
       setContent(data.content);

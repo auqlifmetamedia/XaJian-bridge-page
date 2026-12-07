@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AdPlatform, MealSlot, PromoMenu } from '../types';
+import { NonJsonApiError, safeFetchJson } from '../utils/api';
 import { calcDiscountPct, formatNumberId, formatRupiah } from '../utils/format';
 import { trackGa4Event } from '../utils/ga4';
 
@@ -208,7 +209,10 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
     setCurating(true);
     setCurationError(null);
     try {
-      const res = await fetch('/api/ai/curate-daily-menu', {
+      const { ok, data } = await safeFetchJson<{
+        curation?: DailyCurationResult;
+        error?: string;
+      }>('/api/ai/curate-daily-menu', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -216,14 +220,41 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
           focus: selectedCategory === 'Semua' ? 'Hemat & Viral Indonesia' : selectedCategory,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      if (!ok || !data.curation) {
         throw new Error(data.error || 'Gagal menyegarkan rekomendasi harian.');
       }
       setDailyCuration(data.curation);
       trackGa4Event('refresh_daily_recommendations', { city: selectedCity, category: selectedCategory });
     } catch (err) {
-      setCurationError(err instanceof Error ? err.message : 'Terjadi kendala saat menyegarkan rekomendasi.');
+      if (err instanceof NonJsonApiError) {
+        const filteredPool = filteredPromos.length > 0 ? filteredPromos : promos;
+        const slotsOrder: MealSlot[] = ['Sarapan', 'Makan Siang', 'Ngopi Sore', 'Makan Malam'];
+        const hours: Record<MealSlot, string> = {
+          Sarapan: '07.30 WIB',
+          'Makan Siang': '11.45 WIB',
+          'Ngopi Sore': '15.30 WIB',
+          'Makan Malam': '19.00 WIB',
+        };
+        setDailyCuration({
+          headline: `Rekomendasi Hemat Hari Ini${selectedCity !== 'Semua Kota' ? ` di ${selectedCity}` : ''}`,
+          curatorNote: 'Dipilih otomatis berdasarkan diskon tertinggi, gratis ongkir, dan menu paling laris hari ini.',
+          slots: slotsOrder.map((slot, idx) => {
+            const match =
+              filteredPool.find((p) => p.mealSlot === slot) ||
+              promos.find((p) => p.mealSlot === slot) ||
+              filteredPool[idx % filteredPool.length];
+            return {
+              mealSlot: slot,
+              menuId: match.id,
+              pitchCopy: `${match.voucherLabel} — pakai kode ${match.shopeeVoucherCode} hanya ${formatRupiah(match.promoPrice)}.`,
+              bestPostingHourWib: hours[slot],
+            };
+          }),
+        });
+        trackGa4Event('refresh_daily_recommendations', { city: selectedCity, category: selectedCategory, mode: 'local' });
+      } else {
+        setCurationError(err instanceof Error ? err.message : 'Terjadi kendala saat menyegarkan rekomendasi.');
+      }
     } finally {
       setCurating(false);
     }

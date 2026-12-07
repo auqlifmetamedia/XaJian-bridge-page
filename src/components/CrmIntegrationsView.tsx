@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BellRing, Check, Cloud, Copy, Download, RefreshCw, Send, Users } from 'lucide-react';
 import type { AdPlatform, CrmLead } from '../types';
+import { safeFetchJson } from '../utils/api';
 import { downloadCsv, formatPlatformLabel, formatRelativeTimeId, formatRupiah } from '../utils/format';
 import { Ga4EventLog, subscribeGa4Logs, trackGa4Event } from '../utils/ga4';
 
@@ -50,18 +51,15 @@ export function CrmIntegrationsView({
   }, []);
 
   useEffect(() => {
-    fetch('/api/cloudflare/template', {
+    safeFetchJson<{ wranglerToml: string; workerScript: string }>('/api/cloudflare/template', {
       headers: { Authorization: `Bearer ${adminToken}` },
     })
-      .then((r) => {
-        if (r.status === 401) {
+      .then(({ status, data }) => {
+        if (status === 401) {
           onSessionExpired();
-          return null;
+          return;
         }
-        return r.json();
-      })
-      .then((data) => {
-        if (data) setCfTemplates(data);
+        if (data?.wranglerToml) setCfTemplates(data);
       })
       .catch(() => {});
   }, [adminToken, onSessionExpired]);
