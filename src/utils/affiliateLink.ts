@@ -43,6 +43,23 @@ export function getUrlHost(raw: string): string | null {
   }
 }
 
+/**
+ * Normalisasi Sub-ID untuk pencocokan laporan: huruf kecil, hanya huruf,
+ * angka, "_" dan "-", maksimal 50 karakter. Sub-ID HANYA label pencocokan —
+ * tidak pernah dipakai untuk mengubah tautan yang ditempel admin (S&K
+ * melarang mengubah tautan). Sub-ID yang dipakai di laporan harus sama
+ * dengan yang dipakai saat membuat tautan di aplikasi Shopee.
+ */
+export function cleanSubId(raw: string): string {
+  return (raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[_-]+|[_-]+$/g, '')
+    .slice(0, 50);
+}
+
 /** True bila URL memakai http(s) dan host-nya domain Shopee yang sah untuk tautan dari aplikasi Shopee. */
 export function isShopeeAffiliateUrl(raw: string): boolean {
   const trimmed = (raw || '').trim();

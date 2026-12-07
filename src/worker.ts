@@ -14,7 +14,18 @@ import type {
   RealtimeNotification,
   ReportPeriod,
 } from './types.ts';
-import { isShopeeAffiliateUrl, validateArticleContent } from './utils/affiliateLink.ts';
+import { isShopeeAffiliateUrl, validateArticleContent, cleanSubId } from './utils/affiliateLink.ts';
+import {
+  countWebsiteClick,
+  createShopeeAdminState,
+  deleteShopeeImport,
+  getShopeeReport,
+  getShopeeStatus,
+  importShopeeCsvData,
+  listShopeeImports,
+  saveShopeeCredentials,
+  testShopeeConnection,
+} from './utils/shopeeReport.ts';
 
 interface AssetsFetcher {
   fetch(request: Request): Promise<Response>;
@@ -420,6 +431,11 @@ const state: AppStatePayload = {
   ga4MeasurementId: DEFAULT_GA4_MEASUREMENT_ID,
 };
 
+// State laporan Shopee — TERPISAH dari `state` di atas supaya kredensial API
+// tidak pernah ikut terkirim lewat /api/admin/state. In-memory: kredensial,
+// impor CSV, dan hitungan klik website hilang saat Worker restart/redeploy.
+const shopeeState = createShopeeAdminState();
+
 /**
  * Pencatatan klik ANONIM saja (S&K Pasal 6.4). Tidak menanam cookie atribusi,
  * tidak mensimulasikan konversi/komisi, dan tidak mengarang nilai order.
@@ -457,6 +473,10 @@ function recordAnonymousClick(params: {
   state.clicks.unshift(clickEvent);
   if (state.clicks.length > 50) state.clicks.pop();
 
+  // Hitungan klik website per (tanggal, Sub-ID) untuk kolom "Klik website" di
+  // laporan Shopee — terpisah dari log 50 klik terakhir di atas.
+  countWebsiteClick(shopeeState, clickEvent.subId, now);
+
   const matchedCamp = state.campaigns.find((c) => c.platform === params.platform);
   if (matchedCamp) {
     matchedCamp.clicks += 1;
@@ -475,6 +495,8 @@ function validateArticleInput(body: unknown): { article: ArticleInput | null; er
     body: typeof raw.body === 'string' ? raw.body : '',
     affiliateUrl: typeof raw.affiliateUrl === 'string' ? raw.affiliateUrl.trim() : '',
     merchant: typeof raw.merchant === 'string' ? raw.merchant.slice(0, 120) : '',
+    // Sub-ID hanya label pencocokan laporan — tidak mengubah tautan.
+    subId: cleanSubId(typeof raw.subId === 'string' ? raw.subId : ''),
     status: raw.status === 'published' ? 'published' : 'draft',
     complianceConfirmed: raw.complianceConfirmed === true,
   };
@@ -495,6 +517,7 @@ function saveArticle(input: ArticleInput): PublishedArticle {
       existing.body = input.body;
       existing.affiliateUrl = input.affiliateUrl;
       existing.merchant = input.merchant;
+      existing.subId = input.subId || '';
       existing.status = input.status;
       existing.updatedAt = now;
       return existing;
@@ -507,6 +530,7 @@ function saveArticle(input: ArticleInput): PublishedArticle {
     body: input.body,
     affiliateUrl: input.affiliateUrl,
     merchant: input.merchant,
+    subId: input.subId || '',
     status: input.status,
     clicks: 0,
     createdAt: now,
@@ -599,6 +623,8 @@ export default {
       const article = state.articles.find((a) => a.id === id);
       if (!article) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
       article.clicks += 1;
+      // Klik artikel juga masuk hitungan "Klik website" per (tanggal, Sub-ID).
+      countWebsiteClick(shopeeState, article.subId || '');
       return jsonResponse({ ok: true, clicks: article.clicks });
     }
 
@@ -820,6 +846,51 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       if (idx === -1) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
       state.articles.splice(idx, 1);
       return jsonResponse({ ok: true, articles: state.articles });
+    }
+
+    // --- Laporan Shopee (admin only; data penghasilan TIDAK tampil di publik) ---
+    // Kredensial disimpan in-memory (lihat shopeeReport.ts) — hilang saat
+    // Worker restart/redeploy. Secret tidak pernah dikembalikan endpoint mana pun.
+    if (pathname === '/api/admin/shopee/credentials' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const result = saveShopeeCredentials(shopeeState, body);
+      return jsonResponse(result.data, result.status);
+    }
+
+    if (pathname === '/api/admin/shopee/status' && request.method === 'GET') {
+      const result = getShopeeStatus(shopeeState);
+      return jsonResponse(result.data, result.status);
+    }
+
+    if (pathname === '/api/admin/shopee/test' && request.method === 'POST') {
+      const result = await testShopeeConnection(shopeeState);
+      return jsonResponse(result.data, result.status);
+    }
+
+    if (pathname === '/api/admin/shopee/report' && request.method === 'GET') {
+      const result = await getShopeeReport(
+        shopeeState,
+        url.searchParams.get('start') || '',
+        url.searchParams.get('end') || ''
+      );
+      return jsonResponse(result.data, result.status);
+    }
+
+    if (pathname === '/api/admin/shopee/import-csv' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const result = importShopeeCsvData(shopeeState, body);
+      return jsonResponse(result.data, result.status);
+    }
+
+    if (pathname === '/api/admin/shopee/imports' && request.method === 'GET') {
+      const result = listShopeeImports(shopeeState);
+      return jsonResponse(result.data, result.status);
+    }
+
+    if (pathname.startsWith('/api/admin/shopee/imports/') && request.method === 'DELETE') {
+      const id = pathname.slice('/api/admin/shopee/imports/'.length);
+      const result = deleteShopeeImport(shopeeState, decodeURIComponent(id));
+      return jsonResponse(result.data, result.status);
     }
 
     if (pathname === '/api/notifications/simulate' && request.method === 'POST') {

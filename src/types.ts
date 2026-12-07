@@ -29,6 +29,8 @@ export type ArticleStatus = 'draft' | 'published';
  * Artikel yang dipublish admin. `affiliateUrl` WAJIB tautan Shopee asli yang
  * disalin dari aplikasi Shopee (divalidasi server & client, lihat
  * src/utils/affiliateLink.ts). `clicks` hanya hitungan klik anonim.
+ * `subId` (opsional) HANYA label pencocokan laporan — bukan bagian dari
+ * tautan dan tidak pernah mengubah tautan yang ditempel admin.
  */
 export interface PublishedArticle {
   id: string;
@@ -37,6 +39,7 @@ export interface PublishedArticle {
   body: string;
   affiliateUrl: string;
   merchant: string;
+  subId?: string;
   status: ArticleStatus;
   clicks: number;
   createdAt: string;
@@ -50,6 +53,7 @@ export interface ArticleInput {
   body: string;
   affiliateUrl: string;
   merchant: string;
+  subId?: string;
   status: ArticleStatus;
   complianceConfirmed: boolean;
 }

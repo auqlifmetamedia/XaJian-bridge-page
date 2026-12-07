@@ -63,6 +63,7 @@ export function ContentStudioView({
   const [artBody, setArtBody] = useState('');
   const [artAffiliateUrl, setArtAffiliateUrl] = useState('');
   const [artMerchant, setArtMerchant] = useState('');
+  const [artSubId, setArtSubId] = useState('');
   const [checklist, setChecklist] = useState<Record<string, boolean>>(EMPTY_CHECKLIST);
   const [publishErrors, setPublishErrors] = useState<string[]>([]);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
@@ -151,6 +152,7 @@ export function ContentStudioView({
     setArtBody('');
     setArtAffiliateUrl('');
     setArtMerchant('');
+    setArtSubId('');
     setChecklist(EMPTY_CHECKLIST);
     setPublishErrors([]);
   };
@@ -165,6 +167,8 @@ export function ContentStudioView({
       body: artBody.trim(),
       affiliateUrl: artAffiliateUrl.trim(),
       merchant: artMerchant.trim(),
+      // Sub-ID hanya label pencocokan laporan — tautan di atas tidak diubah.
+      subId: artSubId.trim(),
       status,
       complianceConfirmed: checklistComplete,
     };
@@ -205,6 +209,7 @@ export function ContentStudioView({
     setArtBody(article.body);
     setArtAffiliateUrl(article.affiliateUrl);
     setArtMerchant(article.merchant);
+    setArtSubId(article.subId || '');
     setChecklist(EMPTY_CHECKLIST);
     setPublishErrors([]);
     setPublishNotice('Mengedit artikel. Centang ulang checklist kepatuhan sebelum publish kembali.');
@@ -564,6 +569,21 @@ export function ContentStudioView({
                 </span>
               )}
             </label>
+
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">Sub-ID (opsional, untuk pencocokan laporan)</span>
+              <input
+                type="text"
+                value={artSubId}
+                onChange={(e) => setArtSubId(e.target.value)}
+                placeholder="Contoh: fb_1212_video1"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
+              />
+              <span className="font-medium text-slate-500">
+                Label saja — tautan di atas tidak diubah. Isi dengan Sub-ID yang sama seperti yang dipakai saat
+                membuat tautan di aplikasi Shopee, supaya baris laporan cocok dengan artikel ini.
+              </span>
+            </label>
           </div>
 
           <div className="space-y-4">
@@ -663,6 +683,9 @@ export function ContentStudioView({
                     </div>
                     <p className="mt-1 text-sm font-semibold text-slate-900 truncate">{article.title}</p>
                     <p className="text-xs text-slate-500 truncate font-mono">{article.affiliateUrl}</p>
+                    {article.subId && (
+                      <p className="text-xs text-slate-500 font-mono">Sub-ID: {article.subId}</p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button

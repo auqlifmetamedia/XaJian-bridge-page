@@ -788,6 +788,9 @@ export default function App() {
                   clicks={adminState.clicks}
                   campaigns={adminState.campaigns}
                   reports={adminState.reports}
+                  adminToken={adminToken}
+                  articles={adminState.articles || []}
+                  onSessionExpired={handleSessionExpired}
                 />
               )}
 

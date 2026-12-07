@@ -1,16 +1,20 @@
 import { useMemo, useState } from 'react';
 import { Download, MousePointerClick, TrendingUp } from 'lucide-react';
-import type { AdCampaign, ClickEvent, PeriodReportPoint, ReportPeriod } from '../types';
+import type { AdCampaign, ClickEvent, PeriodReportPoint, PublishedArticle, ReportPeriod } from '../types';
 import { downloadCsv, formatNumberId, formatPlatformLabel, formatRelativeTimeId, formatRupiah } from '../utils/format';
 import { trackGa4Event } from '../utils/ga4';
+import { ShopeeReportView } from './ShopeeReportView';
 
 interface AnalyticsReportsViewProps {
   clicks: ClickEvent[];
   campaigns: AdCampaign[];
   reports: Record<ReportPeriod, PeriodReportPoint[]>;
+  adminToken?: string;
+  articles?: PublishedArticle[];
+  onSessionExpired?: () => void;
 }
 
-export function AnalyticsReportsView({ clicks, campaigns, reports }: AnalyticsReportsViewProps) {
+export function AnalyticsReportsView({ clicks, campaigns, reports, adminToken, articles, onSessionExpired }: AnalyticsReportsViewProps) {
   const [period, setPeriod] = useState<ReportPeriod>('harian');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -352,6 +356,11 @@ export function AnalyticsReportsView({ clicks, campaigns, reports }: AnalyticsRe
           </table>
         </div>
       </section>
+
+      {/* Laporan Shopee (API + impor CSV) — hanya di dasbor admin */}
+      {adminToken && onSessionExpired && (
+        <ShopeeReportView adminToken={adminToken} articles={articles || []} onSessionExpired={onSessionExpired} />
+      )}
     </div>
   );
 }
