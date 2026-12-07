@@ -231,7 +231,7 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
                 Rekomendasi Kuliner Pilihan Hadir di XaJian
               </div>
               <h1 className="text-3xl sm:text-4xl lg:text-[44px] font-extrabold tracking-tight leading-[1.12] [text-wrap:balance]">
-                Selamat Datang di XaJian, Pesan Makanan Favorit Lebih Hemat
+                Makan Enak, Tetap Hemat
               </h1>
               <p className="text-sm sm:text-base text-white/90 leading-relaxed max-w-xl">
                 Rekomendasi menu dari merchant lokal terlaris, dipilih untukmu setiap hari.
