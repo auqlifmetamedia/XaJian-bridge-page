@@ -4,22 +4,16 @@ import {
   Bike,
   Check,
   Clock,
-  Copy,
-  ExternalLink,
-  Minus,
-  Plus,
   RefreshCw,
   Search,
   ShoppingBag,
   Sparkles,
-  Star,
   Ticket,
   Utensils,
   X,
 } from 'lucide-react';
 import type { AdPlatform, MealSlot, PromoMenu } from '../types';
 import { NonJsonApiError, safeFetchJson } from '../utils/api';
-import { calcDiscountPct, formatNumberId, formatRupiah } from '../utils/format';
 import { trackGa4Event } from '../utils/ga4';
 
 interface DailyCurationResult {
@@ -42,30 +36,35 @@ const CATEGORIES = ['Semua', 'Makanan Berat', 'Kopi & Minuman', 'Camilan Viral',
 const CITIES = ['Semua Kota', 'Jakarta Selatan', 'Bandung', 'Surabaya', 'Yogyakarta', 'Medan'] as const;
 const MEAL_SLOTS: Array<'Semua' | MealSlot> = ['Semua', 'Sarapan', 'Makan Siang', 'Ngopi Sore', 'Makan Malam'];
 
+/**
+ * Cara pesan yang jujur: tidak ada klaim harga/diskon/voucher. Harga, promo,
+ * dan ketersediaan hanya bisa dicek di aplikasi Shopee saat pengunjung
+ * mengklik tautan secara sukarela (S&K Pasal 6.4).
+ */
 const ORDER_STEPS = [
   {
     step: 1,
-    title: 'Pilih Makanan & Bandingkan Promo',
-    desc: 'Jelajahi daftar makanan populer hari ini dan lihat langsung selisih harga bersih ShopeeFood dibanding layanan lain.',
-    highlight: 'Hemat rata-rata 42% + Ongkir Rp0',
+    title: 'Pilih Menu Rekomendasi',
+    desc: 'Jelajahi daftar menu pilihan hari ini dari merchant lokal populer.',
+    highlight: 'Rekomendasi diperbarui berkala',
   },
   {
     step: 2,
-    title: 'Klik Gambar & Salin Voucher',
-    desc: 'Ketuk foto makanan untuk melihat rincian harga porsi dan menyalin kode voucher ShopeeFood terbaru dalam sekali klik.',
-    highlight: 'Kode voucher otomatis tersalin',
+    title: 'Baca Artikel & Buka Tautan',
+    desc: 'Buka artikel terkait, lalu klik tautan ke Shopee di dalamnya bila kamu memang ingin melihat menunya.',
+    highlight: 'Tautan hanya terbuka saat kamu klik',
   },
   {
     step: 3,
-    title: 'Buka ShopeeFood & Checkout',
-    desc: 'Lanjutkan pemesanan langsung ke aplikasi ShopeeFood dan tempel kode voucher sebelum membayar.',
-    highlight: 'Didukung pembayaran ShopeePay & QRIS',
+    title: 'Cek Harga & Promo di Aplikasi',
+    desc: 'Harga, promo, dan ketersediaan dapat berubah — semuanya dicek langsung di aplikasi Shopee.',
+    highlight: 'Cek promo hari ini di Shopee',
   },
   {
     step: 4,
-    title: 'Pesanan Diantar Hangat',
-    desc: 'Mitra pengemudi ShopeeFood mengantarkan makanan langsung ke lokasi Anda dengan cepat dan aman.',
-    highlight: 'Pengantaran cepat di seluruh kota besar Indonesia',
+    title: 'Pesan & Diantar',
+    desc: 'Lanjutkan pemesanan di aplikasi dan pesananmu diantar ke lokasi.',
+    highlight: 'Pembayaran mengikuti aplikasi Shopee',
   },
 ];
 
@@ -83,20 +82,16 @@ function getTrafficContextFromUrl(): { platform: AdPlatform; subId?: string } {
 export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
-  const [selectedPromoType, setSelectedPromoType] = useState<'semua' | 'diskon_besar' | 'gratis_ongkir' | 'trending'>('semua');
+  const [selectedPromoType, setSelectedPromoType] = useState<'semua' | 'trending'>('semua');
   const [selectedCity, setSelectedCity] = useState<string>('Semua Kota');
   const [selectedSlot, setSelectedSlot] = useState<'Semua' | MealSlot>('Semua');
-  const [sortBy, setSortBy] = useState<'orders' | 'discount' | 'cheapest'>('orders');
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [clickingId, setClickingId] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<'recommended' | 'name'>('recommended');
   const [lastClickNotice, setLastClickNotice] = useState<string | null>(null);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
   const [activeGuideStep, setActiveGuideStep] = useState(1);
 
-  // Quick-Order Modal triggered by clicking any food photo
-  const [activeOrderMenu, setActiveOrderMenu] = useState<PromoMenu | null>(null);
-  const [orderQty, setOrderQty] = useState(1);
-  const [orderConfirmed, setOrderConfirmed] = useState(false);
+  // Detail menu (menggantikan modal "quick order" berisi harga & voucher)
+  const [activeDetailMenu, setActiveDetailMenu] = useState<PromoMenu | null>(null);
 
   // Daily AI Curation state
   const [curating, setCurating] = useState(false);
@@ -118,21 +113,11 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
         if (selectedCategory !== 'Semua' && item.category !== selectedCategory) return false;
         if (selectedCity !== 'Semua Kota' && item.city !== selectedCity) return false;
         if (selectedSlot !== 'Semua' && item.mealSlot !== selectedSlot) return false;
-        if (selectedPromoType === 'diskon_besar' && calcDiscountPct(item.originalPrice, item.promoPrice) < 43) {
-          return false;
-        }
-        if (selectedPromoType === 'gratis_ongkir' && item.freeDeliveryMin > 25000) {
-          return false;
-        }
-        if (selectedPromoType === 'trending' && !item.isTrending) {
-          return false;
-        }
+        if (selectedPromoType === 'trending' && !item.isTrending) return false;
         if (
           q &&
           !item.menuName.toLowerCase().includes(q) &&
           !item.merchant.toLowerCase().includes(q) &&
-          !item.shopeeVoucherCode.toLowerCase().includes(q) &&
-          !item.voucherLabel.toLowerCase().includes(q) &&
           !item.category.toLowerCase().includes(q) &&
           !item.city.toLowerCase().includes(q)
         ) {
@@ -141,67 +126,41 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
         return true;
       })
       .sort((a, b) => {
-        if (sortBy === 'cheapest') return a.promoPrice - b.promoPrice;
-        if (sortBy === 'discount') {
-          return calcDiscountPct(b.originalPrice, b.promoPrice) - calcDiscountPct(a.originalPrice, a.promoPrice);
-        }
-        return b.dailyOrders - a.dailyOrders;
+        if (sortBy === 'name') return a.merchant.localeCompare(b.merchant, 'id');
+        return Number(b.isTrending) - Number(a.isTrending) || a.merchant.localeCompare(b.merchant, 'id');
       });
   }, [promos, searchQuery, selectedCategory, selectedPromoType, selectedCity, selectedSlot, sortBy]);
 
   const spotlightDishes = useMemo(() => {
-    return [...promos].sort((a, b) => b.dailyOrders - a.dailyOrders).slice(0, 3);
+    return [...promos].sort((a, b) => Number(b.isTrending) - Number(a.isTrending)).slice(0, 3);
   }, [promos]);
 
   const heroFeaturedDish = spotlightDishes[0] || promos[0];
 
-  const openQuickOrder = (item: PromoMenu, triggerSource: string) => {
-    setActiveOrderMenu(item);
-    setOrderQty(1);
-    setOrderConfirmed(false);
-    trackGa4Event('view_promo_quick_order', {
+  const openDetail = (item: PromoMenu, triggerSource: string) => {
+    setActiveDetailMenu(item);
+    trackGa4Event('view_promo_detail', {
       merchant: item.merchant,
       menu_id: item.id,
       trigger_source: triggerSource,
     });
   };
 
-  const handleCopyVoucher = async (code: string, id: string) => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopiedId(id);
-      trackGa4Event('copy_voucher_code', { voucher_code: code, promo_id: id });
-      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
-    } catch {
-      setCopiedId(id);
-    }
-  };
-
-  const handleConsumerOrder = async (item: PromoMenu, fromModal = false) => {
-    setClickingId(item.id);
-    setLastClickNotice(null);
+  /**
+   * Tidak ada tautan keluar di kartu rekomendasi sampai admin memasang tautan
+   * asli dari aplikasi Shopee. Klik hanya dicatat anonim dan menampilkan
+   * pemberitahuan jujur — tidak mengarah ke mana pun.
+   */
+  const handleCheckPromo = async (item: PromoMenu) => {
+    setLastClickNotice(
+      `Tautan untuk ${item.menuName} (${item.merchant}) belum dipasang. Admin belum menambahkan tautan asli dari aplikasi Shopee untuk menu ini — silakan cek artikel terkait atau kembali lagi nanti.`
+    );
     const { platform, subId } = getTrafficContextFromUrl();
     try {
       await onTrackClick(item.id, platform, subId || item.subIdDefault);
-      trackGa4Event('shopeefood_order_click', {
-        merchant: item.merchant,
-        menu_id: item.id,
-        value: item.promoPrice * (fromModal ? orderQty : 1),
-        currency: 'IDR',
-      });
-      setLastClickNotice(
-        `Voucher ${item.shopeeVoucherCode} untuk ${item.merchant} siap dipakai di ShopeeFood.`
-      );
-      if (fromModal) {
-        try {
-          await navigator.clipboard.writeText(item.shopeeVoucherCode);
-        } catch {
-          // Ignore clipboard permissions
-        }
-        setOrderConfirmed(true);
-      }
-    } finally {
-      setClickingId(null);
+      trackGa4Event('promo_check_click', { merchant: item.merchant, menu_id: item.id });
+    } catch {
+      // Pencatatan anonim gagal — pemberitahuan di atas tetap ditampilkan.
     }
   };
 
@@ -236,8 +195,9 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
           'Makan Malam': '19.00 WIB',
         };
         setDailyCuration({
-          headline: `Rekomendasi Hemat Hari Ini${selectedCity !== 'Semua Kota' ? ` di ${selectedCity}` : ''}`,
-          curatorNote: 'Dipilih otomatis berdasarkan diskon tertinggi, gratis ongkir, dan menu paling laris hari ini.',
+          headline: `Rekomendasi Hari Ini${selectedCity !== 'Semua Kota' ? ` di ${selectedCity}` : ''}`,
+          curatorNote:
+            'Dipilih otomatis berdasarkan menu yang sedang direkomendasikan. Harga, promo, dan ketersediaan dapat berubah — cek di aplikasi Shopee.',
           slots: slotsOrder.map((slot, idx) => {
             const match =
               filteredPool.find((p) => p.mealSlot === slot) ||
@@ -246,7 +206,7 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
             return {
               mealSlot: slot,
               menuId: match.id,
-              pitchCopy: `${match.voucherLabel} — pakai kode ${match.shopeeVoucherCode} hanya ${formatRupiah(match.promoPrice)}.`,
+              pitchCopy: `Rekomendasi ${match.menuName} dari ${match.merchant} (${match.city}) — cek harga & promo terbaru di aplikasi Shopee.`,
               bestPostingHourWib: hours[slot],
             };
           }),
@@ -262,19 +222,20 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
 
   return (
     <div id="beranda" className="space-y-12">
-      {/* 1. Signature ShopeeFood.co.id Full-Orange Hero Banner */}
+      {/* 1. Hero Banner */}
       <section className="rounded-2xl overflow-hidden bg-gradient-to-br from-[#F53D2D] via-[#EE4D2D] to-[#FF6633] text-white shadow-sm">
         <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
           <div className="lg:col-span-7 p-7 sm:p-10 lg:p-12 flex flex-col justify-between gap-7">
             <div className="space-y-4">
               <div className="text-xs sm:text-sm font-semibold text-white/90">
-                Sekarang Promo ShopeeFood Pilihan Hadir di Xa Jian
+                Rekomendasi Kuliner Pilihan Hadir di XaJian
               </div>
               <h1 className="text-3xl sm:text-4xl lg:text-[44px] font-extrabold tracking-tight leading-[1.12] [text-wrap:balance]">
-                Selamat Datang di Xa Jian, Pesan Makanan Favorit Lebih Hemat
+                Selamat Datang di XaJian, Pesan Makanan Favorit Lebih Hemat
               </h1>
               <p className="text-sm sm:text-base text-white/90 leading-relaxed max-w-xl">
-                Nikmati layanan perbandingan promo kuliner ShopeeFood dengan diskon hingga 45%, gratis ongkir Rp0, dan rekomendasi makanan harian dari ribuan merchant lokal terlaris.
+                Rekomendasi menu dari merchant lokal terlaris, dipilih untukmu setiap hari.
+                Harga, promo, dan ketersediaan dapat berubah — silakan cek di aplikasi Shopee.
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -283,56 +244,50 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-6 py-3 text-sm font-bold text-[#EE4D2D] hover:bg-orange-50 transition-colors whitespace-nowrap shrink-0 shadow-sm"
                 >
                   <ShoppingBag className="h-4 w-4" />
-                  <span>Pesan Sekarang</span>
+                  <span>Cek promo hari ini di Shopee</span>
                 </a>
-                {heroFeaturedDish && (
-                  <button
-                    type="button"
-                    onClick={() => openQuickOrder(heroFeaturedDish, 'hero_shopee_cta')}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/40 bg-white/10 px-5 py-3 text-sm font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <span>Klaim Voucher {heroFeaturedDish.shopeeVoucherCode}</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                )}
+                <a
+                  href="#artikel"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/40 bg-white/10 px-5 py-3 text-sm font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>Lihat Artikel</span>
+                  <ArrowRight className="h-4 w-4" />
+                </a>
               </div>
             </div>
 
             {/* Interactive 3-Dish Spotlight inside Orange Banner */}
             <div className="space-y-2.5 pt-3 border-t border-white/20">
               <div className="flex items-center justify-between text-xs text-white/90">
-                <span className="font-bold">Klik Foto Makanan Terlaris untuk Pesan Cepat</span>
-                <span className="font-medium">Gratis Ongkir Rp0 · Update Harian</span>
+                <span className="font-bold">Klik Foto Makanan Terlaris untuk Lihat Detail</span>
+                <span className="font-medium">Update Harian</span>
               </div>
               <div className="grid grid-cols-3 gap-3">
-                {spotlightDishes.map((dish) => {
-                  const disc = calcDiscountPct(dish.originalPrice, dish.promoPrice);
-                  return (
-                    <button
-                      key={dish.id}
-                      type="button"
-                      onClick={() => openQuickOrder(dish, 'hero_spotlight_tile')}
-                      className="group relative text-left rounded-xl bg-white text-slate-900 overflow-hidden transition-transform duration-200 hover:-translate-y-0.5 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                    >
-                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100">
-                        <img
-                          src={dish.imageUrl}
-                          alt={dish.menuName}
-                          referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
-                        <div className="absolute bottom-1.5 left-2 right-2 text-white">
-                          <div className="text-[11px] font-bold text-[#FFB4A2] tabular-nums">Hemat {disc}%</div>
-                          <div className="text-xs font-extrabold font-mono tabular-nums">{formatRupiah(dish.promoPrice)}</div>
-                        </div>
+                {spotlightDishes.map((dish) => (
+                  <button
+                    key={dish.id}
+                    type="button"
+                    onClick={() => openDetail(dish, 'hero_spotlight_tile')}
+                    className="group relative text-left rounded-xl bg-white text-slate-900 overflow-hidden transition-transform duration-200 hover:-translate-y-0.5 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100">
+                      <img
+                        src={dish.imageUrl}
+                        alt={dish.menuName}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
+                      <div className="absolute bottom-1.5 left-2 right-2 text-white">
+                        <div className="text-[11px] font-bold text-[#FFB4A2]">{dish.category}</div>
+                        <div className="text-xs font-extrabold truncate">{dish.merchant}</div>
                       </div>
-                      <div className="p-2">
-                        <div className="text-xs font-bold text-slate-900 truncate">{dish.merchant}</div>
-                      </div>
-                    </button>
-                  );
-                })}
+                    </div>
+                    <div className="p-2">
+                      <div className="text-xs font-bold text-slate-900 truncate">{dish.menuName}</div>
+                    </div>
+                  </button>
+                ))}
               </div>
             </div>
           </div>
@@ -340,14 +295,14 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
           {/* Right Column: Full-Bleed Clickable Culinary Feast Photo */}
           <button
             type="button"
-            onClick={() => heroFeaturedDish && openQuickOrder(heroFeaturedDish, 'hero_main_image')}
+            onClick={() => heroFeaturedDish && openDetail(heroFeaturedDish, 'hero_main_image')}
             className="lg:col-span-5 group relative min-h-[300px] lg:min-h-full bg-orange-950/20 text-left overflow-hidden cursor-pointer focus-visible:outline-none"
-            aria-label="Klik gambar hidangan untuk memesan promo unggulan"
+            aria-label="Klik gambar hidangan untuk melihat detail rekomendasi unggulan"
           >
             {!imgErrors['hero'] ? (
               <img
                 src="/src/assets/images/hero_indonesian_feast_1796608566755.jpg"
-                alt="Hidangan kuliner populer ShopeeFood Indonesia"
+                alt="Hidangan kuliner populer Indonesia"
                 referrerPolicy="no-referrer"
                 onError={() => setImgErrors((prev) => ({ ...prev, hero: true }))}
                 className="h-full w-full object-cover lg:h-full transition-transform duration-500 group-hover:scale-105"
@@ -355,21 +310,19 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center bg-[#D73E1F] p-8 text-center">
                 <Utensils className="h-10 w-10 text-white mb-2" />
-                <p className="text-sm font-semibold text-white">Kuliner Pilihan ShopeeFood Indonesia</p>
+                <p className="text-sm font-semibold text-white">Kuliner Pilihan Indonesia</p>
               </div>
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
             <div className="absolute bottom-0 left-0 right-0 p-6 text-white space-y-1.5">
-              <div className="text-xs font-semibold text-[#FFB4A2]">
-                Rekomendasi Utama · ★ 4.9 ShopeeFood
-              </div>
+              <div className="text-xs font-semibold text-[#FFB4A2]">Rekomendasi Utama</div>
               <div className="text-xl font-extrabold leading-snug">
                 Paket Ayam Geprek, Mie Pedas &amp; Kopi Aren
               </div>
               <div className="flex items-center justify-between pt-1">
-                <span className="font-mono text-sm font-bold tabular-nums">Mulai Rp15.400</span>
+                <span className="text-sm font-medium text-white/90">Cek harga &amp; promo di aplikasi Shopee</span>
                 <span className="inline-flex items-center gap-1 rounded-lg bg-[#EE4D2D] px-3 py-1.5 text-xs font-bold text-white">
-                  Klik &amp; Pesan
+                  Lihat Detail
                   <ArrowRight className="h-3.5 w-3.5" />
                 </span>
               </div>
@@ -379,7 +332,7 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
       </section>
 
       {/* 2. Prominent Search Bar, Promo Type & Category Filter Hub */}
-      <section aria-label="Pencarian Promo dan Kategori" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 shadow-sm space-y-5">
+      <section aria-label="Pencarian Menu dan Kategori" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 shadow-sm space-y-5">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -394,8 +347,8 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari merchant atau promo (mis. Ayam Geprek, Kopi Kenangan, Diskon 45%, Gratis Ongkir)..."
-              aria-label="Cari merchant makanan atau jenis promo"
+              placeholder="Cari merchant atau menu (mis. Ayam Geprek, Kopi Kenangan, Mie Gacoan)..."
+              aria-label="Cari merchant makanan atau menu"
               className="w-full rounded-xl border-2 border-slate-200 bg-slate-50 pl-11 pr-10 py-3.5 text-sm sm:text-base text-slate-900 placeholder:text-slate-400 focus:border-[#EE4D2D] focus:bg-white focus:outline-none transition-colors"
             />
             {searchQuery && (
@@ -415,14 +368,14 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#EE4D2D] px-6 py-3.5 text-sm font-bold text-white hover:bg-[#D73E1F] transition-colors whitespace-nowrap shrink-0 shadow-sm"
           >
             <Search className="h-4 w-4" />
-            <span>Cari Promo</span>
+            <span>Cari Menu</span>
           </button>
         </form>
 
-        {/* Quick Merchant & Promo Shortcuts */}
+        {/* Quick Merchant Shortcuts */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500">
           <span className="font-semibold text-slate-700">Pencarian Populer:</span>
-          {['Ayam Geprek', 'Kopi', 'Mie Gacoan', 'Martabak', 'Gratis Ongkir'].map((term) => (
+          {['Ayam Geprek', 'Kopi', 'Mie Gacoan', 'Martabak'].map((term) => (
             <button
               key={term}
               type="button"
@@ -437,7 +390,7 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
           ))}
         </div>
 
-        {/* Category Filter Tabs & Promo Type Filter */}
+        {/* Category Filter Tabs */}
         <div className="flex flex-col gap-3 pt-4 border-t border-slate-100">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
@@ -473,13 +426,12 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
 
               <select
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as 'orders' | 'discount' | 'cheapest')}
-                aria-label="Urutkan promo"
+                onChange={(e) => setSortBy(e.target.value as 'recommended' | 'name')}
+                aria-label="Urutkan rekomendasi"
                 className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#EE4D2D] focus:outline-none"
               >
-                <option value="orders">Paling Laris Hari Ini</option>
-                <option value="discount">Diskon Terbesar</option>
-                <option value="cheapest">Harga Termurah</option>
+                <option value="recommended">Paling Direkomendasikan</option>
+                <option value="name">Nama Merchant A–Z</option>
               </select>
             </div>
           </div>
@@ -487,9 +439,7 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
               {[
-                { id: 'semua', label: 'Semua Promo' },
-                { id: 'diskon_besar', label: 'Diskon 45%+' },
-                { id: 'gratis_ongkir', label: 'Ongkir Hemat' },
+                { id: 'semua', label: 'Semua Menu' },
                 { id: 'trending', label: 'Sedang Viral' },
               ].map((pt) => (
                 <button
@@ -527,33 +477,31 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
         </div>
       </section>
 
-      {/* 3. Clickable Promo Grid & Comparison */}
+      {/* 3. Rekomendasi Menu */}
       <section id="perbandingan-promo" className="space-y-6 scroll-mt-20">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
           <div>
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-              Promo Terlaris &amp; Perbandingan Harga
-            </h2>
+            <h2 className="text-2xl font-bold tracking-tight text-slate-900">Rekomendasi Menu Pilihan</h2>
             <p className="mt-1 text-sm text-slate-600">
-              Klik gambar hidangan apa saja untuk langsung klaim voucher ShopeeFood dan pesan dengan harga termurah.
+              Klik gambar hidangan apa saja untuk melihat detail menu. Harga, promo, dan
+              ketersediaan dapat berubah — cek di aplikasi Shopee.
             </p>
           </div>
           <div className="text-xs font-semibold text-slate-500 tabular-nums">
-            Menampilkan {filteredPromos.length} dari {promos.length} promo
+            Menampilkan {filteredPromos.length} dari {promos.length} menu
           </div>
         </div>
 
         {lastClickNotice && (
-          <div className="flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-            <Check className="h-4 w-4 text-emerald-700 shrink-0" />
+          <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <Check className="mt-0.5 h-4 w-4 text-amber-700 shrink-0" />
             <span>{lastClickNotice}</span>
           </div>
         )}
 
-        {/* 3-Column Dish Grid */}
         {filteredPromos.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-12 text-center">
-            <p className="text-sm font-semibold text-slate-800">Tidak ada hidangan yang cocok dengan filter saat ini.</p>
+            <p className="text-sm font-semibold text-slate-800">Tidak ada menu yang cocok dengan filter saat ini.</p>
             <button
               type="button"
               onClick={() => {
@@ -570,132 +518,83 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredPromos.map((item) => {
-              const discountPct = calcDiscountPct(item.originalPrice, item.promoPrice);
-              const cheaperThanCompetitor = item.competitorPrice - item.promoPrice;
-              const isCopied = copiedId === item.id;
-              const isClicking = clickingId === item.id;
-
-              return (
-                <article
-                  key={item.id}
-                  className="group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white transition-all duration-200 hover:-translate-y-0.5 hover:border-[#EE4D2D]/50 hover:shadow-md"
+            {filteredPromos.map((item) => (
+              <article
+                key={item.id}
+                className="group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white transition-all duration-200 hover:-translate-y-0.5 hover:border-[#EE4D2D]/50 hover:shadow-md"
+              >
+                <button
+                  type="button"
+                  onClick={() => openDetail(item, 'card_image')}
+                  className="relative aspect-[4/3] w-full bg-slate-100 overflow-hidden text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EE4D2D]"
+                  aria-label={`Lihat detail ${item.menuName} di ${item.merchant}`}
                 >
+                  {!imgErrors[item.id] ? (
+                    <img
+                      src={item.imageUrl}
+                      alt={`${item.menuName} di ${item.merchant}`}
+                      referrerPolicy="no-referrer"
+                      onError={() => setImgErrors((prev) => ({ ...prev, [item.id]: true }))}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#FFF4F1] to-slate-100 p-6 text-center">
+                      <Utensils className="h-8 w-8 text-[#EE4D2D] mb-2" />
+                      <span className="text-xs font-medium text-slate-700">{item.merchant}</span>
+                    </div>
+                  )}
+
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent" />
+                  <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between gap-2 text-white">
+                    <div>
+                      <div className="text-xs font-bold text-[#FFB4A2]">{item.category}</div>
+                      <div className="text-base font-extrabold leading-tight">{item.merchant}</div>
+                    </div>
+                    {item.isTrending && (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#EE4D2D] px-2.5 py-1 text-[11px] font-bold text-white">
+                        Viral
+                      </span>
+                    )}
+                  </div>
+                </button>
+
+                <div className="flex flex-1 flex-col justify-between p-5 gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                      <span className="font-semibold text-slate-800">{item.city}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{item.mealSlot}</span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => openDetail(item, 'card_title')}
+                      className="text-left text-base font-bold text-slate-900 leading-snug line-clamp-2 hover:text-[#EE4D2D] transition-colors"
+                    >
+                      {item.menuName}
+                    </button>
+
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      Cek harga &amp; promo terbaru untuk menu ini di aplikasi Shopee.
+                    </p>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={() => openQuickOrder(item, 'card_image')}
-                    className="relative aspect-[4/3] w-full bg-slate-100 overflow-hidden text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EE4D2D]"
-                    aria-label={`Pesan ${item.menuName} di ${item.merchant}`}
+                    onClick={() => handleCheckPromo(item)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#EE4D2D] px-3 py-2.5 text-xs font-bold text-white hover:bg-[#D73E1F] transition-colors whitespace-nowrap shrink-0"
                   >
-                    {!imgErrors[item.id] ? (
-                      <img
-                        src={item.imageUrl}
-                        alt={`${item.menuName} di ${item.merchant}`}
-                        referrerPolicy="no-referrer"
-                        onError={() => setImgErrors((prev) => ({ ...prev, [item.id]: true }))}
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#FFF4F1] to-slate-100 p-6 text-center">
-                        <Utensils className="h-8 w-8 text-[#EE4D2D] mb-2" />
-                        <span className="text-xs font-medium text-slate-700">{item.merchant}</span>
-                      </div>
-                    )}
-
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent" />
-                    <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between gap-2 text-white">
-                      <div>
-                        <div className="text-xs font-bold text-[#FFB4A2] tabular-nums">
-                          Diskon {discountPct}% · Ongkir Rp0
-                        </div>
-                        <div className="text-lg font-extrabold font-mono tabular-nums leading-tight">
-                          {formatRupiah(item.promoPrice)}
-                        </div>
-                      </div>
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#EE4D2D] px-3 py-1.5 text-xs font-bold text-white">
-                        Pesan
-                        <ArrowRight className="h-3 w-3" />
-                      </span>
-                    </div>
+                    <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+                    <span>Cek promo hari ini di Shopee</span>
                   </button>
-
-                  <div className="flex flex-1 flex-col justify-between p-5 gap-4">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-1.5 text-xs text-slate-500 truncate">
-                        <span className="font-semibold text-slate-800 truncate">{item.merchant}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="shrink-0">{item.city}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-0.5 shrink-0 font-semibold text-slate-700 tabular-nums">
-                          <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                          {item.rating}
-                        </span>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => openQuickOrder(item, 'card_title')}
-                        className="text-left text-base font-bold text-slate-900 leading-snug line-clamp-2 hover:text-[#EE4D2D] transition-colors"
-                      >
-                        {item.menuName}
-                      </button>
-
-                      <div className="text-xs font-semibold text-[#EE4D2D]">{item.voucherLabel}</div>
-                    </div>
-
-                    <div className="space-y-2 border-t border-slate-100 pt-3">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <div className="flex items-baseline gap-2">
-                          <span className="text-lg font-extrabold text-[#EE4D2D] font-mono tabular-nums">
-                            {formatRupiah(item.promoPrice)}
-                          </span>
-                          <span className="text-xs text-slate-400 line-through font-mono tabular-nums">
-                            {formatRupiah(item.originalPrice)}
-                          </span>
-                        </div>
-                        <span className="text-xs text-slate-500 tabular-nums">
-                          {formatNumberId(item.dailyOrders)}+ terjual
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between text-xs text-slate-600 tabular-nums">
-                        <span>{item.competitorPlatform}: {formatRupiah(item.competitorPrice)}</span>
-                        <span className="font-semibold text-emerald-700">
-                          Hemat {formatRupiah(cheaperThanCompetitor)}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-5 gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyVoucher(item.shopeeVoucherCode, item.id)}
-                        className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2.5 text-xs font-mono font-semibold text-slate-800 hover:border-[#EE4D2D] hover:text-[#EE4D2D] transition-colors whitespace-nowrap shrink-0"
-                        title="Salin kode voucher ShopeeFood"
-                      >
-                        {isCopied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                        <span className="truncate">{isCopied ? 'Tersalin' : item.shopeeVoucherCode}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => openQuickOrder(item, 'card_cta')}
-                        disabled={isClicking}
-                        className="col-span-3 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#EE4D2D] px-3 py-2.5 text-xs font-bold text-white hover:bg-[#D73E1F] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
-                        <span>{isClicking ? 'Memproses...' : 'Pesan Sekarang'}</span>
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+                </div>
+              </article>
+            ))}
           </div>
         )}
       </section>
 
-      {/* 4. Signature ShopeeFood.co.id 3 Value Pillars */}
+      {/* 4. Tiga Nilai Utama */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFF4F1] text-[#EE4D2D]">
@@ -703,7 +602,7 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
           </div>
           <h2 className="text-lg font-bold text-slate-900">Diantarkan Langsung</h2>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Pesan makanan favoritmu langsung dari ribuan merchant ShopeeFood terdekat dan nikmati pengiriman cepat sampai depan pintu.
+            Pesan makanan favoritmu dari merchant terdekat dan nikmati pengiriman cepat sampai depan pintu.
           </p>
         </div>
 
@@ -711,9 +610,10 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFF4F1] text-[#EE4D2D]">
             <Ticket className="h-5 w-5" />
           </div>
-          <h2 className="text-lg font-bold text-slate-900">Lebih Murah dengan Promo</h2>
+          <h2 className="text-lg font-bold text-slate-900">Cek Promo di Aplikasi</h2>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Bandingkan harga bersih sebelum pesan. Dapatkan potongan diskon hingga 45%, voucher toko, dan gratis ongkir harian.
+            Harga, promo, dan ketersediaan dapat berubah — semuanya dicek langsung di
+            aplikasi Shopee saat kamu mengklik tautan.
           </p>
         </div>
 
@@ -728,15 +628,14 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
         </div>
       </section>
 
-      {/* 5. Interactive How-to-Order Guide (ShopeeFood.co.id Style) + Automated Daily Recommendations */}
+      {/* 5. Panduan Pesan + Rekomendasi Harian */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left: ShopeeFood.co.id Step-by-Step Order Guide */}
         <div id="cara-pesan" className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col justify-between gap-6 scroll-mt-20">
           <div className="space-y-2">
-            <div className="text-xs font-bold text-[#EE4D2D]">Panduan Pesan ShopeeFood</div>
+            <div className="text-xs font-bold text-[#EE4D2D]">Panduan Pesan</div>
             <h2 className="text-xl font-bold text-slate-900">Cara Pesan dengan Mudah</h2>
             <p className="text-xs text-slate-600">
-              Ikuti 4 langkah singkat untuk mengklaim voucher termurah dan memesan makanan favorit Anda di ShopeeFood.
+              Ikuti 4 langkah singkat untuk menemukan menu favorit dan memesan lewat aplikasi Shopee.
             </p>
           </div>
 
@@ -749,9 +648,7 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
                   type="button"
                   onClick={() => setActiveGuideStep(s.step)}
                   className={`w-full text-left rounded-xl border p-4 transition-colors ${
-                    active
-                      ? 'border-[#EE4D2D] bg-[#FFF4F1]'
-                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                    active ? 'border-[#EE4D2D] bg-[#FFF4F1]' : 'border-slate-200 bg-white hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-start gap-3">
@@ -782,11 +679,9 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
         <div id="rekomendasi-harian" className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col justify-between gap-6 scroll-mt-20">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
-              <h2 className="text-xl font-bold text-slate-900">
-                Rekomendasi Kuliner Harian
-              </h2>
+              <h2 className="text-xl font-bold text-slate-900">Rekomendasi Kuliner Harian</h2>
               <p className="mt-1 text-xs text-slate-600">
-                Pilihan otomatis untuk 4 waktu makan Indonesia. Klik foto untuk langsung memesan.
+                Pilihan otomatis untuk 4 waktu makan Indonesia. Klik foto untuk melihat detail menu.
               </p>
             </div>
             <button
@@ -801,9 +696,7 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
           </div>
 
           {curationError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
-              {curationError}
-            </div>
+            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">{curationError}</div>
           )}
 
           {dailyCuration && (
@@ -815,12 +708,9 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {(['Sarapan', 'Makan Siang', 'Ngopi Sore', 'Makan Malam'] as MealSlot[]).map((slot) => {
-              const matchedAi = dailyCuration?.slots?.find((s) =>
-                s.mealSlot.toLowerCase().includes(slot.toLowerCase())
-              );
+              const matchedAi = dailyCuration?.slots?.find((s) => s.mealSlot.toLowerCase().includes(slot.toLowerCase()));
               const fallbackMenu = promos.find((p) => p.mealSlot === slot) || promos[0];
-              const displayMenu =
-                (matchedAi && promos.find((p) => p.id === matchedAi.menuId)) || fallbackMenu;
+              const displayMenu = (matchedAi && promos.find((p) => p.id === matchedAi.menuId)) || fallbackMenu;
 
               const defaultHours: Record<MealSlot, string> = {
                 Sarapan: '06.30 - 09.00 WIB',
@@ -833,7 +723,7 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
                 <div key={slot} className="flex gap-3.5 rounded-xl border border-slate-200 p-3 hover:border-[#EE4D2D]/50 transition-colors">
                   <button
                     type="button"
-                    onClick={() => openQuickOrder(displayMenu, 'daily_slot_image')}
+                    onClick={() => openDetail(displayMenu, 'daily_slot_image')}
                     className="group relative h-24 w-24 shrink-0 overflow-hidden rounded-lg bg-slate-100 cursor-pointer"
                   >
                     <img
@@ -855,18 +745,16 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
                       </div>
                       <h3 className="mt-0.5 text-sm font-bold text-slate-900 truncate">{displayMenu.merchant}</h3>
                       <p className="text-xs text-slate-500 line-clamp-1">{displayMenu.menuName}</p>
+                      {matchedAi && <p className="mt-1 text-xs text-slate-600 line-clamp-2">{matchedAi.pitchCopy}</p>}
                     </div>
 
-                    <div className="flex items-center justify-between pt-2">
-                      <span className="font-mono text-xs font-extrabold text-slate-900 tabular-nums">
-                        {formatRupiah(displayMenu.promoPrice)}
-                      </span>
+                    <div className="flex items-center justify-end pt-2">
                       <button
                         type="button"
-                        onClick={() => openQuickOrder(displayMenu, 'daily_slot_cta')}
+                        onClick={() => openDetail(displayMenu, 'daily_slot_cta')}
                         className="text-xs font-bold text-[#EE4D2D] hover:underline"
                       >
-                        Pesan
+                        Lihat Detail
                       </button>
                     </div>
                   </div>
@@ -877,149 +765,64 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
         </div>
       </section>
 
-      {/* Quick-Order & Klaim Voucher Modal */}
-      {activeOrderMenu && (
+      {/* Detail Menu Modal */}
+      {activeDetailMenu && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
-          aria-label={`Pesan ${activeOrderMenu.menuName}`}
+          aria-label={activeDetailMenu.menuName}
         >
           <div className="relative w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl border border-slate-200">
             <div className="relative aspect-[16/10] w-full bg-slate-100">
               <img
-                src={activeOrderMenu.imageUrl}
-                alt={activeOrderMenu.menuName}
+                src={activeDetailMenu.imageUrl}
+                alt={activeDetailMenu.menuName}
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
               <button
                 type="button"
-                onClick={() => setActiveOrderMenu(null)}
+                onClick={() => setActiveDetailMenu(null)}
                 className="absolute top-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/75 transition-colors"
-                aria-label="Tutup jendela pemesanan"
+                aria-label="Tutup detail menu"
               >
                 <X className="h-5 w-5" />
               </button>
               <div className="absolute bottom-4 left-5 right-5 text-white">
                 <div className="text-xs font-semibold text-[#FFB4A2]">
-                  {activeOrderMenu.merchant} · {activeOrderMenu.city} · ★ {activeOrderMenu.rating}
+                  {activeDetailMenu.merchant} · {activeDetailMenu.city}
                 </div>
-                <h3 className="mt-1 text-lg sm:text-xl font-extrabold leading-snug">
-                  {activeOrderMenu.menuName}
-                </h3>
+                <h3 className="mt-1 text-lg sm:text-xl font-extrabold leading-snug">{activeDetailMenu.menuName}</h3>
               </div>
             </div>
 
             <div className="p-6 space-y-5">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>Harga Normal ({orderQty}x)</span>
-                  <span className="font-mono line-through tabular-nums">
-                    {formatRupiah(activeOrderMenu.originalPrice * orderQty)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>Harga {activeOrderMenu.competitorPlatform} ({orderQty}x)</span>
-                  <span className="font-mono tabular-nums">
-                    {formatRupiah(activeOrderMenu.competitorPrice * orderQty)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between border-t border-slate-200 pt-2">
-                  <span className="font-bold text-slate-900">Total Promo ShopeeFood</span>
-                  <span className="text-lg font-extrabold text-[#EE4D2D] font-mono tabular-nums">
-                    {formatRupiah(activeOrderMenu.promoPrice * orderQty)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-emerald-700 font-semibold">
-                  <span>Total Hemat Anda</span>
-                  <span className="font-mono tabular-nums">
-                    {formatRupiah((activeOrderMenu.originalPrice - activeOrderMenu.promoPrice) * orderQty)} ({calcDiscountPct(activeOrderMenu.originalPrice, activeOrderMenu.promoPrice)}%)
-                  </span>
-                </div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <span className="rounded-full bg-[#FFF4F1] px-3 py-1 font-semibold text-[#EE4D2D]">{activeDetailMenu.category}</span>
+                <span className="rounded-full bg-slate-100 px-3 py-1 font-semibold text-slate-700">{activeDetailMenu.mealSlot}</span>
+                {activeDetailMenu.isTrending && (
+                  <span className="rounded-full bg-[#EE4D2D] px-3 py-1 font-semibold text-white">Sedang Viral</span>
+                )}
               </div>
 
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-700">Jumlah Porsi:</span>
-                  <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white">
-                    <button
-                      type="button"
-                      onClick={() => setOrderQty((q) => Math.max(1, q - 1))}
-                      className="flex h-9 w-9 items-center justify-center text-slate-700 hover:bg-slate-50"
-                      aria-label="Kurangi porsi"
-                    >
-                      <Minus className="h-3.5 w-3.5" />
-                    </button>
-                    <span className="w-8 text-center font-mono text-sm font-bold tabular-nums">{orderQty}</span>
-                    <button
-                      type="button"
-                      onClick={() => setOrderQty((q) => Math.min(10, q + 1))}
-                      className="flex h-9 w-9 items-center justify-center text-slate-700 hover:bg-slate-50"
-                      aria-label="Tambah porsi"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Harga, promo, dan ketersediaan menu ini dapat berubah — silakan cek langsung
+                di aplikasi Shopee. XaJian tidak menampilkan harga sebagai fakta.
+              </p>
 
-                <button
-                  type="button"
-                  onClick={() => handleCopyVoucher(activeOrderMenu.shopeeVoucherCode, activeOrderMenu.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono font-bold text-slate-800 hover:border-[#EE4D2D] hover:text-[#EE4D2D]"
-                >
-                  {copiedId === activeOrderMenu.id ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  <span>{activeOrderMenu.shopeeVoucherCode}</span>
-                </button>
-              </div>
-
-              {orderConfirmed ? (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-3">
-                  <div className="text-sm font-bold text-emerald-900">
-                    Voucher Tersalin &amp; Siap Digunakan
-                  </div>
-                  <p className="text-xs text-emerald-800 leading-relaxed">
-                    Kode <span className="font-mono font-bold">{activeOrderMenu.shopeeVoucherCode}</span> sudah disalin. Lanjutkan checkout di ShopeeFood untuk menikmati harga {formatRupiah(activeOrderMenu.promoPrice * orderQty)}.
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={activeOrderMenu.affiliateBaseUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#EE4D2D] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#D73E1F]"
-                    >
-                      <span>Buka ShopeeFood Sekarang</span>
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => setActiveOrderMenu(null)}
-                      className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      Tutup
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => handleConsumerOrder(activeOrderMenu, true)}
-                  disabled={clickingId === activeOrderMenu.id}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#EE4D2D] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#D73E1F] disabled:opacity-60 transition-colors shadow-sm"
-                >
-                  <ShoppingBag className="h-4 w-4" />
-                  <span>
-                    {clickingId === activeOrderMenu.id
-                      ? 'Menyiapkan Pesanan...'
-                      : `Klaim Voucher & Pesan (${formatRupiah(activeOrderMenu.promoPrice * orderQty)})`}
-                  </span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveDetailMenu(null);
+                  void handleCheckPromo(activeDetailMenu);
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#EE4D2D] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#D73E1F] transition-colors shadow-sm"
+              >
+                <ShoppingBag className="h-4 w-4" />
+                <span>Cek promo hari ini di Shopee</span>
+              </button>
             </div>
           </div>
         </div>

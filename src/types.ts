@@ -4,6 +4,13 @@ export type ReportPeriod = 'harian' | 'mingguan' | 'bulanan';
 
 export type MealSlot = 'Sarapan' | 'Makan Siang' | 'Ngopi Sore' | 'Makan Malam';
 
+/**
+ * Rekomendasi menu yang jujur: hanya merchant, nama menu, kategori, kota, dan
+ * waktu makan. TIDAK ada harga, diskon, kode voucher, rating, jumlah terjual,
+ * harga kompetitor, atau komisi — semua itu karangan sebelum perbaikan S&K
+ * dan tidak boleh ditampilkan sebagai fakta. Tautan keluar tidak disimpan di
+ * sini; tautan asli hanya ada pada artikel yang dipublish admin.
+ */
 export interface PromoMenu {
   id: string;
   merchant: string;
@@ -11,23 +18,49 @@ export interface PromoMenu {
   category: 'Makanan Berat' | 'Kopi & Minuman' | 'Camilan Viral' | 'Hemat Tanggal Tua';
   city: 'Jakarta Selatan' | 'Bandung' | 'Surabaya' | 'Yogyakarta' | 'Medan';
   mealSlot: MealSlot;
-  originalPrice: number;
-  promoPrice: number;
-  shopeeVoucherCode: string;
-  voucherLabel: string;
-  freeDeliveryMin: number;
-  competitorPrice: number;
-  competitorPlatform: string;
-  commissionRate: number; // e.g., 0.08 = 8%
-  estimatedCommission: number;
-  rating: number;
-  dailyOrders: number;
   imageUrl: string;
-  affiliateBaseUrl: string;
   subIdDefault: string;
   isTrending: boolean;
 }
 
+export type ArticleStatus = 'draft' | 'published';
+
+/**
+ * Artikel yang dipublish admin. `affiliateUrl` WAJIB tautan Shopee asli yang
+ * disalin dari aplikasi Shopee (divalidasi server & client, lihat
+ * src/utils/affiliateLink.ts). `clicks` hanya hitungan klik anonim.
+ */
+export interface PublishedArticle {
+  id: string;
+  title: string;
+  excerpt: string;
+  body: string;
+  affiliateUrl: string;
+  merchant: string;
+  status: ArticleStatus;
+  clicks: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ArticleInput {
+  id?: string;
+  title: string;
+  excerpt: string;
+  body: string;
+  affiliateUrl: string;
+  merchant: string;
+  status: ArticleStatus;
+  complianceConfirmed: boolean;
+}
+
+/**
+ * Klik anonim pada rekomendasi/tautan. XaJian TIDAK menanam cookie atribusi
+ * sendiri dan TIDAK mensimulasikan konversi/komisi (S&K Pasal 6.4). Atribusi
+ * ditangani oleh Shopee saat pengunjung mengklik tautan asli secara sukarela.
+ * `converted`, `orderValue`, dan `commissionEarned` dipertahankan demi
+ * kompatibilitas dasbor, namun selalu 0/false pada data baru.
+ */
 export interface ClickEvent {
   id: string;
   timestamp: string;
@@ -38,7 +71,6 @@ export interface ClickEvent {
   campaignName: string;
   subId: string;
   city: string;
-  cookieExpiresAt: string;
   converted: boolean;
   orderValue: number;
   commissionEarned: number;
@@ -79,6 +111,7 @@ export interface OptimizedLink {
   id: string;
   slug: string;
   shortUrl: string;
+  /** Tautan Shopee asli dari admin; '' berarti belum ada tautan (jangan ditampilkan sebagai tautan aktif). */
   destinationUrl: string;
   merchant: string;
   platform: Exclude<AdPlatform, 'organic'>;
@@ -127,17 +160,6 @@ export interface PeriodReportPoint {
   commission: number;
 }
 
-export interface CookieStatus {
-  active: boolean;
-  cookieName: string;
-  affRef: string | null;
-  sourcePlatform: AdPlatform | null;
-  subId: string | null;
-  setAt: string | null;
-  expiresAt: string | null;
-  remainingHours: number;
-}
-
 export interface GeneratedTrendContent {
   trendSummary: string;
   detectedKeywords: string[];
@@ -162,6 +184,7 @@ export interface GeneratedTrendContent {
 
 export interface AppStatePayload {
   promos: PromoMenu[];
+  articles: PublishedArticle[];
   clicks: ClickEvent[];
   campaigns: AdCampaign[];
   optimizedLinks: OptimizedLink[];

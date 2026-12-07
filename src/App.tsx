@@ -3,24 +3,21 @@ import { Bell, LogOut, Menu, ShieldCheck, Ticket, TrendingUp, X } from 'lucide-r
 import { AdminLoginView } from './components/AdminLoginView';
 import { AdsBiddingView } from './components/AdsBiddingView';
 import { AnalyticsReportsView } from './components/AnalyticsReportsView';
+import { ArticlesSection } from './components/ArticlesSection';
 import { ContentStudioView } from './components/ContentStudioView';
 import { CrmIntegrationsView } from './components/CrmIntegrationsView';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { PromoShowcaseView } from './components/PromoShowcaseView';
 import { XaJianLogo } from './components/XaJianLogo';
-import {
-  DEFAULT_GA4_MEASUREMENT_ID,
-  INITIAL_PUBLIC_PROMOS,
-  INITIAL_PUBLIC_VOUCHERS,
-  PUBLIC_VOUCHER_SAMPLES,
-} from './data/catalog';
+import { DEFAULT_GA4_MEASUREMENT_ID, INITIAL_PUBLIC_PROMOS } from './data/catalog';
 import type {
   AdPlatform,
   AiBidRecommendation,
   AppStatePayload,
-  CookieStatus,
+  ArticleInput,
   OptimizedLink,
   PromoMenu,
+  PublishedArticle,
   RealtimeNotification,
 } from './types';
 import { NonJsonApiError, safeFetchJson } from './utils/api';
@@ -33,7 +30,9 @@ const FRONT_NAV_LINKS = [
   { href: '#beranda', label: 'Beranda' },
   { href: '#perbandingan-promo', label: 'Promo Spesial' },
   { href: '#rekomendasi-harian', label: 'Rekomendasi' },
+  { href: '#artikel', label: 'Artikel' },
   { href: '#cara-pesan', label: 'Cara Pesan' },
+  { href: '#syarat-ketentuan', label: 'Syarat & Ketentuan' },
 ];
 
 const ADMIN_NAV_ITEMS: Array<{ id: AdminTab; label: string }> = [
@@ -42,17 +41,6 @@ const ADMIN_NAV_ITEMS: Array<{ id: AdminTab; label: string }> = [
   { id: 'studio', label: 'Studio UGC' },
   { id: 'crm', label: 'CRM & GA4' },
 ];
-
-const EMPTY_COOKIE_STATUS: CookieStatus = {
-  active: false,
-  cookieName: 'xajian_aff_ref',
-  affRef: null,
-  sourcePlatform: null,
-  subId: null,
-  setAt: null,
-  expiresAt: null,
-  remainingHours: 0,
-};
 
 export default function App() {
   const [showAdminArea, setShowAdminArea] = useState<boolean>(() => {
@@ -74,6 +62,7 @@ export default function App() {
 
   // Public consumer state
   const [publicPromos, setPublicPromos] = useState<PromoMenu[]>([]);
+  const [publicArticles, setPublicArticles] = useState<PublishedArticle[]>([]);
   const [publicNotifications, setPublicNotifications] = useState<RealtimeNotification[]>([]);
   const [ga4MeasurementId, setGa4MeasurementId] = useState<string>(DEFAULT_GA4_MEASUREMENT_ID);
   const [apiBackendReady, setApiBackendReady] = useState<boolean>(false);
@@ -83,7 +72,6 @@ export default function App() {
   // Authenticated admin state
   const [adminState, setAdminState] = useState<AppStatePayload | null>(null);
   const [adminLoading, setAdminLoading] = useState(false);
-  const [cookieStatus, setCookieStatus] = useState<CookieStatus>(EMPTY_COOKIE_STATUS);
 
   const [liveToast, setLiveToast] = useState<RealtimeNotification | null>(null);
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(() => {
@@ -97,7 +85,6 @@ export default function App() {
     setAdminToken(null);
     setAdminEmail(null);
     setAdminState(null);
-    setCookieStatus(EMPTY_COOKIE_STATUS);
     setSessionNotice('Sesi admin telah berakhir. Silakan masuk kembali.');
     setShowAdminArea(true);
   }, []);
@@ -122,15 +109,27 @@ export default function App() {
       setApiBackendReady(true);
       setLoadError(null);
     } catch {
-      // Seamless static Cloudflare Pages / Workers fallback so public storefront always loads cleanly
+      // Fallback statis yang aman: hanya rekomendasi menu jujur (tanpa harga,
+      // diskon, voucher, atau tautan karangan) dan tanpa notifikasi karangan.
       setPublicPromos(INITIAL_PUBLIC_PROMOS);
-      setPublicNotifications(INITIAL_PUBLIC_VOUCHERS);
+      setPublicNotifications([]);
       setGa4MeasurementId(DEFAULT_GA4_MEASUREMENT_ID);
       initGa4(DEFAULT_GA4_MEASUREMENT_ID);
       setApiBackendReady(false);
       setLoadError(null);
     } finally {
       setLoading(false);
+    }
+
+    // Artikel publik (hanya yang berstatus published). Gagal = daftar kosong,
+    // bukan konten karangan.
+    try {
+      const { ok, data } = await safeFetchJson<{ articles?: PublishedArticle[] }>('/api/articles');
+      if (ok && Array.isArray(data.articles)) {
+        setPublicArticles(data.articles);
+      }
+    } catch {
+      setPublicArticles([]);
     }
   }, []);
 
@@ -140,7 +139,6 @@ export default function App() {
       try {
         const { ok, status, data } = await safeFetchJson<{
           state: AppStatePayload;
-          cookieStatus: CookieStatus;
         }>('/api/admin/state', {
           headers: { Authorization: `Bearer ${token}` },
         });
@@ -150,7 +148,6 @@ export default function App() {
         }
         if (!ok) throw new Error('Gagal memuat data dasbor admin.');
         setAdminState(data.state);
-        setCookieStatus(data.cookieStatus);
         if (data.state.ga4MeasurementId) {
           setGa4MeasurementId(data.state.ga4MeasurementId);
           initGa4(data.state.ga4MeasurementId);
@@ -264,7 +261,6 @@ export default function App() {
     setAdminToken(null);
     setAdminEmail(null);
     setAdminState(null);
-    setCookieStatus(EMPTY_COOKIE_STATUS);
     setSessionNotice('Anda telah keluar dari dasbor admin.');
     setMobileNavOpen(false);
     setShowAdminArea(true);
@@ -279,6 +275,12 @@ export default function App() {
     }
   };
 
+  /**
+   * Pencatatan klik anonim saja (S&K Pasal 6.4). XaJian TIDAK menanam cookie
+   * atribusi sendiri, TIDAK mengarahkan otomatis, dan TIDAK mensimulasikan
+   * konversi/komisi. Atribusi ditangani oleh Shopee saat pengunjung mengklik
+   * tautan asli secara sukarela.
+   */
   const handleTrackClick = async (menuId: string, platform: AdPlatform, subId?: string) => {
     const fallbackSubId = subId || `${platform}_direct`;
     try {
@@ -291,21 +293,7 @@ export default function App() {
         await fetchAdminState(adminToken);
       }
     } catch {
-      // Static edge fallback: set 7-day attribution cookie directly in browser
-      if (typeof document !== 'undefined') {
-        const now = new Date();
-        const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-        const cookiePayload = encodeURIComponent(
-          JSON.stringify({
-            affRef: `xj_${menuId}_${fallbackSubId}`,
-            sourcePlatform: platform,
-            subId: fallbackSubId,
-            setAt: now.toISOString(),
-            expiresAt: expires.toISOString(),
-          })
-        );
-        document.cookie = `xajian_aff_ref=${cookiePayload}; Max-Age=604800; Path=/; SameSite=Lax`;
-      }
+      // Gagal tercatat bukan masalah — tidak ada fallback cookie.
     }
   };
 
@@ -330,64 +318,6 @@ export default function App() {
     setPublicNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   };
 
-  const handleSimulateNotification = async (type: 'new_voucher' | 'transaction_success') => {
-    if (isAdminAuthenticated && adminToken) {
-      try {
-        const { ok, status, data } = await safeFetchJson<{ notifications?: RealtimeNotification[] }>(
-          '/api/notifications/simulate',
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${adminToken}`,
-            },
-            body: JSON.stringify({ type, platform: 'tiktok_ads' }),
-          }
-        );
-        if (status === 401) {
-          handleSessionExpired();
-          return;
-        }
-        if (ok && data.notifications) {
-          setAdminState((prev) => (prev ? { ...prev, notifications: data.notifications! } : prev));
-          if (type === 'transaction_success') {
-            await fetchAdminState(adminToken);
-          }
-        }
-      } catch {
-        // Ignore if offline
-      }
-      return;
-    }
-
-    try {
-      const { ok, data } = await safeFetchJson<{
-        notification?: RealtimeNotification;
-        notifications?: RealtimeNotification[];
-      }>('/api/vouchers/check', { method: 'POST' });
-      if (ok && data.notifications) {
-        setPublicNotifications(data.notifications);
-        if (data.notification) setLiveToast(data.notification);
-        return;
-      }
-    } catch {
-      // Static mode fallback for public voucher checker
-    }
-
-    const picked = PUBLIC_VOUCHER_SAMPLES[Math.floor(Math.random() * PUBLIC_VOUCHER_SAMPLES.length)];
-    const notif: RealtimeNotification = {
-      id: `notif-${Date.now()}`,
-      type: 'new_voucher',
-      title: picked.title,
-      message: picked.desc,
-      voucherCode: picked.code,
-      timestamp: new Date().toISOString(),
-      read: false,
-    };
-    setPublicNotifications((prev) => [notif, ...prev].slice(0, 25));
-    setLiveToast(notif);
-  };
-
   const handleRequestPush = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
       setPushPermission('unsupported');
@@ -397,8 +327,8 @@ export default function App() {
       const permission = await window.Notification.requestPermission();
       setPushPermission(permission);
       if (permission === 'granted') {
-        new window.Notification('Notifikasi Voucher Xa Jian Aktif', {
-          body: 'Anda akan menerima update voucher diskon ShopeeFood terbaru secara real-time.',
+        new window.Notification('Notifikasi XaJian Aktif', {
+          body: 'Anda akan menerima update rekomendasi kuliner terbaru dari XaJian.',
         });
       }
     } catch {
@@ -474,6 +404,7 @@ export default function App() {
     platform: Exclude<AdPlatform, 'organic'>;
     campaignTag: string;
     subId: string;
+    destinationUrl: string;
   }): Promise<OptimizedLink> => {
     if (!adminToken) {
       handleSessionExpired();
@@ -559,6 +490,114 @@ export default function App() {
     initGa4(data.ga4MeasurementId);
   };
 
+  // --- Artikel (publish dari Studio UGC) ---
+  const requireAdminToken = (): string => {
+    if (!adminToken) {
+      handleSessionExpired();
+      throw new Error('Sesi admin tidak valid.');
+    }
+    return adminToken;
+  };
+
+  const applyArticlesResponse = (data: { articles?: PublishedArticle[] }) => {
+    if (data.articles) {
+      setAdminState((prev) => (prev ? { ...prev, articles: data.articles! } : prev));
+      setPublicArticles(data.articles.filter((a) => a.status === 'published'));
+    }
+  };
+
+  const handleSaveArticle = async (input: ArticleInput): Promise<PublishedArticle> => {
+    const token = requireAdminToken();
+    const { ok, status, data } = await safeFetchJson<{
+      article?: PublishedArticle;
+      articles?: PublishedArticle[];
+      error?: string;
+      errors?: string[];
+    }>('/api/admin/articles', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(input),
+    });
+    if (status === 401) {
+      handleSessionExpired();
+      throw new Error('Sesi admin telah berakhir.');
+    }
+    if (!ok || !data.article) {
+      throw new Error(data.errors?.[0] || data.error || 'Gagal menyimpan artikel.');
+    }
+    applyArticlesResponse(data);
+    return data.article;
+  };
+
+  const handlePublishArticle = async (id: string): Promise<PublishedArticle> => {
+    const token = requireAdminToken();
+    const { ok, status, data } = await safeFetchJson<{
+      article?: PublishedArticle;
+      articles?: PublishedArticle[];
+      error?: string;
+      errors?: string[];
+    }>(`/api/admin/articles/${encodeURIComponent(id)}/publish`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ complianceConfirmed: true }),
+    });
+    if (status === 401) {
+      handleSessionExpired();
+      throw new Error('Sesi admin telah berakhir.');
+    }
+    if (!ok || !data.article) {
+      throw new Error(data.errors?.[0] || data.error || 'Gagal mempublish artikel.');
+    }
+    applyArticlesResponse(data);
+    return data.article;
+  };
+
+  const handleUnpublishArticle = async (id: string): Promise<PublishedArticle> => {
+    const token = requireAdminToken();
+    const { ok, status, data } = await safeFetchJson<{
+      article?: PublishedArticle;
+      articles?: PublishedArticle[];
+      error?: string;
+    }>(`/api/admin/articles/${encodeURIComponent(id)}/unpublish`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (status === 401) {
+      handleSessionExpired();
+      throw new Error('Sesi admin telah berakhir.');
+    }
+    if (!ok || !data.article) {
+      throw new Error(data.error || 'Gagal mengubah artikel menjadi draf.');
+    }
+    applyArticlesResponse(data);
+    return data.article;
+  };
+
+  const handleDeleteArticle = async (id: string): Promise<void> => {
+    const token = requireAdminToken();
+    const { ok, status, data } = await safeFetchJson<{
+      articles?: PublishedArticle[];
+      error?: string;
+    }>(`/api/admin/articles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (status === 401) {
+      handleSessionExpired();
+      throw new Error('Sesi admin telah berakhir.');
+    }
+    if (!ok) {
+      throw new Error(data.error || 'Gagal menghapus artikel.');
+    }
+    applyArticlesResponse(data);
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
       {/* 3-Zone Top Bar Contract */}
@@ -641,7 +680,7 @@ export default function App() {
               className="inline-flex items-center gap-2 rounded-lg bg-[#EE4D2D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#D73E1F] transition-colors whitespace-nowrap shrink-0"
             >
               <Bell className="h-3.5 w-3.5" />
-              <span>{isAdminAuthenticated ? `Notifikasi (${unreadCount})` : `Voucher (${unreadCount})`}</span>
+              <span>{`Notifikasi (${unreadCount})`}</span>
             </button>
 
             <button
@@ -749,8 +788,6 @@ export default function App() {
                   clicks={adminState.clicks}
                   campaigns={adminState.campaigns}
                   reports={adminState.reports}
-                  cookieStatus={cookieStatus}
-                  onTestCookiePlant={() => handleTrackClick(adminState.promos[0].id, 'tiktok_ads', 'uji_cookie_7d')}
                 />
               )}
 
@@ -772,6 +809,11 @@ export default function App() {
                   adminToken={adminToken}
                   onSessionExpired={handleSessionExpired}
                   promos={adminState.promos}
+                  articles={adminState.articles || []}
+                  onSaveArticle={handleSaveArticle}
+                  onPublishArticle={handlePublishArticle}
+                  onUnpublishArticle={handleUnpublishArticle}
+                  onDeleteArticle={handleDeleteArticle}
                 />
               )}
 
@@ -785,7 +827,6 @@ export default function App() {
                   onUpdateGa4Id={handleUpdateGa4Id}
                   pushPermission={pushPermission}
                   onRequestPush={handleRequestPush}
-                  onSimulatePush={() => handleSimulateNotification('new_voucher')}
                 />
               )}
             </>
@@ -811,7 +852,26 @@ export default function App() {
             </button>
           </div>
         ) : (
-          <PromoShowcaseView promos={publicPromos} onTrackClick={handleTrackClick} />
+          <>
+            <PromoShowcaseView promos={publicPromos} onTrackClick={handleTrackClick} />
+            <div className="mt-12">
+              <ArticlesSection articles={publicArticles} />
+            </div>
+
+            {/* Syarat & Ketentuan — penjelasan jujur tentang tautan (S&K Pasal 6.4) */}
+            <section id="syarat-ketentuan" className="mt-12 scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 space-y-3">
+              <h2 className="text-xl font-bold text-slate-900">Syarat &amp; Ketentuan Tautan</h2>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                XaJian adalah media independen dan bukan bagian dari Shopee. Tautan di halaman
+                ini hanya bekerja saat kamu mengkliknya secara sukarela — tidak ada pengalihan
+                otomatis, tautan tersembunyi, atau cookie yang ditanam situs ini. Harga, promo,
+                dan ketersediaan dapat berubah — silakan cek di aplikasi Shopee.
+              </p>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Tautan di halaman ini dapat memberi kami komisi tanpa biaya tambahan untukmu.
+              </p>
+            </section>
+          </>
         )}
       </main>
 
@@ -855,7 +915,6 @@ export default function App() {
         onClose={() => setDrawerOpen(false)}
         notifications={activeNotifications}
         onMarkAllRead={handleMarkAllRead}
-        onSimulate={handleSimulateNotification}
         pushPermission={pushPermission}
         onRequestPush={handleRequestPush}
         isAdminMode={isAdminAuthenticated}
@@ -863,28 +922,37 @@ export default function App() {
 
       {/* Clean Consumer Footer */}
       <footer className="border-t border-slate-200 bg-white mt-12">
-        <div className="mx-auto flex max-w-7xl flex-col sm:flex-row items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 py-6 text-xs text-slate-500">
-          <div>© {new Date().getFullYear()} Xa Jian Indonesia · Kuliner Pilihan &amp; Promo ShopeeFood Harian</div>
-          <div className="flex flex-wrap items-center gap-5">
-            {FRONT_NAV_LINKS.map((link) => (
-              <a
-                key={link.href}
-                href={link.href}
-                onClick={() => {
-                  if (showAdminArea) setShowAdminArea(false);
-                }}
-                className="hover:text-slate-900"
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 space-y-3 text-xs text-slate-500">
+          <p>
+            XaJian adalah media independen dan bukan bagian dari Shopee. Harga, promo, dan
+            ketersediaan dapat berubah — silakan cek di aplikasi Shopee.
+          </p>
+          <p>
+            Tautan di halaman ini dapat memberi kami komisi tanpa biaya tambahan untukmu.
+          </p>
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
+            <div>© {new Date().getFullYear()} XaJian Indonesia · Rekomendasi Kuliner Pilihan</div>
+            <div className="flex flex-wrap items-center gap-5">
+              {FRONT_NAV_LINKS.map((link) => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => {
+                    if (showAdminArea) setShowAdminArea(false);
+                  }}
+                  className="hover:text-slate-900"
+                >
+                  {link.label}
+                </a>
+              ))}
+              <button
+                type="button"
+                onClick={handleOpenAdminLogin}
+                className="text-slate-500 hover:text-[#EE4D2D] font-medium transition-colors"
               >
-                {link.label}
-              </a>
-            ))}
-            <button
-              type="button"
-              onClick={handleOpenAdminLogin}
-              className="text-slate-500 hover:text-[#EE4D2D] font-medium transition-colors"
-            >
-              {isAdminAuthenticated ? 'Dasbor Admin' : 'Login Admin'}
-            </button>
+                {isAdminAuthenticated ? 'Dasbor Admin' : 'Login Admin'}
+              </button>
+            </div>
           </div>
         </div>
       </footer>

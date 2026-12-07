@@ -14,7 +14,6 @@ interface CrmIntegrationsViewProps {
   onUpdateGa4Id: (measurementId: string) => Promise<void>;
   pushPermission: NotificationPermission | 'unsupported';
   onRequestPush: () => void;
-  onSimulatePush: () => void;
 }
 
 export function CrmIntegrationsView({
@@ -26,7 +25,6 @@ export function CrmIntegrationsView({
   onUpdateGa4Id,
   pushPermission,
   onRequestPush,
-  onSimulatePush,
 }: CrmIntegrationsViewProps) {
   const [segmentFilter, setSegmentFilter] = useState<string>('Semua');
   const [platformFilter, setPlatformFilter] = useState<'all' | AdPlatform>('all');
@@ -94,14 +92,14 @@ export function CrmIntegrationsView({
   };
 
   const handleExportAudience = () => {
-    const headers = ['Nama', 'Telepon', 'Kota', 'Sumber Platform', 'Segmen', 'Cookie Aktif', 'Total Belanja (Rp)'];
+    const headers = ['Nama', 'Telepon', 'Kota', 'Sumber Platform', 'Segmen', 'Status Klik', 'Total Belanja (Rp)'];
     const rows = filteredLeads.map((l) => [
       l.name,
       l.phoneMasked,
       l.city,
       formatPlatformLabel(l.sourcePlatform),
       l.segment,
-      l.cookieActive ? `${l.cookieDaysLeft} hari` : 'Kedaluwarsa',
+      l.cookieActive ? 'Tercatat' : '-',
       l.totalSpent,
     ]);
     downloadCsv('xajian-crm-audience-retargeting.csv', headers, rows);
@@ -156,7 +154,7 @@ export function CrmIntegrationsView({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-2">
             <Users className="h-4 w-4 text-[#EE4D2D]" />
-            <h2 className="text-base font-bold text-slate-900">Basis Data Pelanggan &amp; Atribusi Cookie CRM</h2>
+            <h2 className="text-base font-bold text-slate-900">Basis Data Pelanggan</h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -194,7 +192,7 @@ export function CrmIntegrationsView({
               <tr>
                 <th className="px-6 py-3 font-semibold">Pelanggan</th>
                 <th className="px-4 py-3 font-semibold">Kanal &amp; Segmen</th>
-                <th className="px-4 py-3 font-semibold">Cookie 7 Hari</th>
+                <th className="px-4 py-3 font-semibold">Status Klik</th>
                 <th className="px-4 py-3 font-semibold text-right">Order</th>
                 <th className="px-4 py-3 font-semibold text-right">Total Belanja</th>
                 <th className="px-4 py-3 font-semibold">Status Sinkron</th>
@@ -216,7 +214,7 @@ export function CrmIntegrationsView({
                   </td>
                   <td className="px-4 py-3.5 font-mono tabular-nums">
                     <span className={lead.cookieActive ? 'text-emerald-700 font-semibold' : 'text-slate-500'}>
-                      {lead.cookieActive ? `Sisa ${lead.cookieDaysLeft} hari` : 'Kedaluwarsa'}
+                      {lead.cookieActive ? 'Tercatat' : '-'}
                     </span>
                   </td>
                   <td className="px-4 py-3.5 text-right font-mono tabular-nums text-slate-700">{lead.ordersCount}x</td>
@@ -253,7 +251,7 @@ export function CrmIntegrationsView({
           <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
             <h2 className="text-base font-bold text-slate-900">Integrasi Google Analytics (GA4)</h2>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Hubungkan Measurement ID GA4 Anda untuk melacak event konversi klik affiliate, penyalinan kode voucher, dan atribusi iklan secara mendalam.
+              Hubungkan Measurement ID GA4 Anda untuk melacak event klik dan atribusi iklan secara mendalam.
             </p>
 
             <form onSubmit={handleSaveGa4} className="flex flex-col sm:flex-row gap-2">
@@ -303,7 +301,7 @@ export function CrmIntegrationsView({
               </span>
             </div>
             <p className="text-xs text-slate-600">
-              Kirim update voucher ShopeeFood terbaru dan notifikasi komisi berhasil langsung ke perangkat pengguna tanpa membebani loading halaman.
+              Kirim update rekomendasi kuliner terbaru langsung ke perangkat pengguna tanpa membebani loading halaman.
             </p>
             <div className="flex flex-wrap gap-2">
               {pushPermission !== 'granted' && pushPermission !== 'unsupported' && (
@@ -315,13 +313,6 @@ export function CrmIntegrationsView({
                   Izinkan Notifikasi Browser
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onSimulatePush}
-                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:border-[#EE4D2D] hover:text-[#EE4D2D]"
-              >
-                Kirim Test Push Voucher
-              </button>
             </div>
           </div>
         </div>
@@ -333,7 +324,7 @@ export function CrmIntegrationsView({
             <h2 className="text-base font-bold text-slate-900">Siap Deploy ke Cloudflare Workers &amp; Pages</h2>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Gunakan konfigurasi di bawah ini untuk mempublikasikan frontend statis cepat di Cloudflare Pages sekaligus menanam cookie atribusi 7 hari di edge node Indonesia (Jakarta / Singapura).
+            Gunakan konfigurasi di bawah ini untuk mempublikasikan frontend statis cepat di Cloudflare Pages.
           </p>
 
           {cfTemplates && (
@@ -357,7 +348,7 @@ export function CrmIntegrationsView({
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-mono font-semibold text-slate-700">functions/api/r/[slug].ts (Edge Cookie 7 Hari)</span>
+                  <span className="font-mono font-semibold text-slate-700">functions/api/r/[slug].ts (Redirect Tautan)</span>
                   <button
                     type="button"
                     onClick={() => handleCopyCf('worker', cfTemplates.workerScript)}

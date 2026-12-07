@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Bot, Check, Copy, ExternalLink, Link2, RefreshCw, SlidersHorizontal, Zap } from 'lucide-react';
+import { AlertTriangle, Bot, Check, Copy, ExternalLink, Link2, RefreshCw, SlidersHorizontal, Zap } from 'lucide-react';
 import type { AdCampaign, AdPlatform, AiBidRecommendation, OptimizedLink, PromoMenu } from '../types';
 import { safeFetchJson } from '../utils/api';
+import { isShopeeAffiliateUrl } from '../utils/affiliateLink';
 import { formatNumberId, formatPlatformLabel, formatRupiah } from '../utils/format';
 import { trackGa4Event } from '../utils/ga4';
 
@@ -18,6 +19,7 @@ interface AdsBiddingViewProps {
     platform: Exclude<AdPlatform, 'organic'>;
     campaignTag: string;
     subId: string;
+    destinationUrl: string;
   }) => Promise<OptimizedLink>;
 }
 
@@ -40,6 +42,8 @@ export function AdsBiddingView({
   const [linkPlatform, setLinkPlatform] = useState<Exclude<AdPlatform, 'organic'>>('tiktok_ads');
   const [campaignTag, setCampaignTag] = useState('gajian_makan_siang');
   const [subId, setSubId] = useState('tt_creator_jaksel');
+  const [destinationUrl, setDestinationUrl] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [creatingLink, setCreatingLink] = useState(false);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
 
@@ -83,6 +87,11 @@ export function AdsBiddingView({
 
   const handleBuildLink = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLinkError(null);
+    if (!isShopeeAffiliateUrl(destinationUrl)) {
+      setLinkError('Tempel tautan Shopee asli dari aplikasi Shopee (shopee.co.id / shope.ee). Tautan ke platform lain tidak diizinkan.');
+      return;
+    }
     setCreatingLink(true);
     try {
       const created = await onCreateOptimizedLink({
@@ -90,8 +99,11 @@ export function AdsBiddingView({
         platform: linkPlatform,
         campaignTag,
         subId,
+        destinationUrl: destinationUrl.trim(),
       });
       trackGa4Event('optimized_link_created', { platform: linkPlatform, slug: created.slug });
+    } catch (err) {
+      setLinkError(err instanceof Error ? err.message : 'Gagal membuat link teroptimasi.');
     } finally {
       setCreatingLink(false);
     }
@@ -131,6 +143,20 @@ export function AdsBiddingView({
         </button>
       </div>
 
+      {/* Peringatan S&K: iklan berbayar ke tautan afiliasi (Pasal 6.2(f) & 6.3(n)) */}
+      <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
+        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+        <div className="text-xs leading-relaxed text-amber-900">
+          <p className="font-bold">Perhatian sebelum beriklan (S&amp;K Pasal 6.2(f) &amp; 6.3(n))</p>
+          <p className="mt-1">
+            Iklan berbayar yang mengarah ke tautan Shopee membutuhkan persetujuan Shopee
+            terlebih dahulu — transaksi dari iklan tanpa persetujuan tersebut tidak memenuhi
+            syarat. Jangan membuat copy iklan yang clickbait atau menyesatkan hanya untuk
+            mendapat klik, dan jangan memakai masking atau mass blast untuk menyebar tautan.
+          </p>
+        </div>
+      </div>
+
       {/* Unified Cross-Platform Ad Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {campaigns.map((camp) => {
@@ -153,7 +179,7 @@ export function AdsBiddingView({
                     <div className="mt-0.5 font-mono font-bold text-slate-900 tabular-nums">{formatRupiah(camp.spend)}</div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Komisi Affiliate</div>
+                    <div className="text-slate-500">Komisi</div>
                     <div className="mt-0.5 font-mono font-bold text-emerald-700 tabular-nums">{formatRupiah(camp.commission)}</div>
                   </div>
                   <div>
@@ -209,7 +235,7 @@ export function AdsBiddingView({
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-base font-bold text-slate-900">Rekomendasi Penyesuaian Bid AI (Gemini)</h2>
-              <p className="text-xs text-slate-500">Dioptimalkan untuk jam puncak pesanan ShopeeFood Indonesia (11.00–13.30 &amp; 18.00–20.30 WIB).</p>
+              <p className="text-xs text-slate-500">Dioptimalkan untuk jam puncak pesanan kuliner Indonesia (11.00–13.30 &amp; 18.00–20.30 WIB).</p>
             </div>
           </div>
 
@@ -256,15 +282,16 @@ export function AdsBiddingView({
         <form onSubmit={handleBuildLink} className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-6 space-y-4">
           <div className="flex items-center gap-2">
             <Link2 className="h-5 w-5 text-[#EE4D2D]" />
-            <h2 className="text-base font-bold text-slate-900">Optimasi Link Affiliate Otomatis</h2>
+            <h2 className="text-base font-bold text-slate-900">Optimasi Link Otomatis</h2>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Suntikkan parameter UTM, SubID pelacakan iklan, dan redirector cookie 7 hari secara otomatis untuk mendongkrak konversi trafik berbayar.
+            Suntikkan parameter UTM dan SubID pelacakan iklan secara otomatis. Klik pada
+            link tercatat anonim — XaJian tidak menanam cookie atribusi sendiri.
           </p>
 
           <div className="space-y-3 text-xs">
             <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">Pilih Promo Merchant ShopeeFood</span>
+              <span className="font-semibold text-slate-700">Pilih Menu Merchant</span>
               <select
                 value={selectedMenuId}
                 onChange={(e) => setSelectedMenuId(e.target.value)}
@@ -272,10 +299,25 @@ export function AdsBiddingView({
               >
                 {promos.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.merchant} — {p.shopeeVoucherCode}
+                    {p.merchant} — {p.menuName}
                   </option>
                 ))}
               </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">Tautan Shopee asli (dari aplikasi Shopee) *</span>
+              <input
+                type="url"
+                required
+                value={destinationUrl}
+                onChange={(e) => setDestinationUrl(e.target.value)}
+                placeholder="https://shope.ee/... atau https://shopee.co.id/..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
+              />
+              <span className="text-slate-500">
+                Hanya tautan Shopee yang diterima; tautan ke platform e-commerce lain ditolak (Pasal 7.2(e)).
+              </span>
             </label>
 
             <label className="block space-y-1">
@@ -316,20 +358,24 @@ export function AdsBiddingView({
             </div>
           </div>
 
+          {linkError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">{linkError}</div>
+          )}
+
           <button
             type="submit"
             disabled={creatingLink}
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#EE4D2D] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#D73E1F] disabled:opacity-60 transition-colors"
           >
             <Zap className="h-4 w-4" />
-            <span>{creatingLink ? 'Mengoptimalkan...' : 'Buat Link Teroptimasi & Cookie 7 Hari'}</span>
+            <span>{creatingLink ? 'Mengoptimalkan...' : 'Buat Link Teroptimasi'}</span>
           </button>
         </form>
 
         <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-200">
             <h3 className="text-base font-bold text-slate-900">Daftar Link Teroptimasi Aktif</h3>
-            <p className="text-xs text-slate-500">Setiap URL otomatis menanam cookie atribusi 7 hari sebelum mengarahkan ke ShopeeFood.</p>
+            <p className="text-xs text-slate-500">Setiap link hanya mengarah ke tautan Shopee asli setelah pengunjung mengkliknya secara sukarela.</p>
           </div>
 
           <div className="divide-y divide-slate-100">

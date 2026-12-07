@@ -139,7 +139,7 @@ export function AdminLoginView({
               </h1>
               <p className="text-xs leading-relaxed text-slate-600">
                 {needsInitialSetup
-                  ? 'Atur kata sandi pengelola untuk pertama kali guna melindungi data komisi, pelacakan cookie 7 hari, iklan, dan CRM.'
+                  ? 'Atur kata sandi pengelola untuk pertama kali guna melindungi data komisi, pelacakan klik, iklan, dan CRM.'
                   : 'Masukkan kredensial pengelola untuk membuka laporan komisi, performa iklan lintas platform, dan studio konten.'}
               </p>
             </div>

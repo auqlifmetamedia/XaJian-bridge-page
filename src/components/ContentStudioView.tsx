@@ -1,17 +1,51 @@
-import { useState } from 'react';
-import { Check, Copy, ExternalLink, FileText, RefreshCw, Search, Video } from 'lucide-react';
-import type { GeneratedTrendContent, PromoMenu } from '../types';
+import { useMemo, useState } from 'react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  FileText,
+  Megaphone,
+  Pencil,
+  RefreshCw,
+  Search,
+  Trash2,
+  Video,
+} from 'lucide-react';
+import type { ArticleInput, GeneratedTrendContent, PromoMenu, PublishedArticle } from '../types';
 import { safeFetchJson } from '../utils/api';
-import { formatRupiah } from '../utils/format';
+import {
+  COMPLIANCE_CHECKLIST,
+  isChecklistComplete,
+  validateAffiliateUrl,
+  validateArticleContent,
+} from '../utils/affiliateLink';
 import { trackGa4Event } from '../utils/ga4';
 
 interface ContentStudioViewProps {
   adminToken: string;
   onSessionExpired: () => void;
   promos: PromoMenu[];
+  articles: PublishedArticle[];
+  onSaveArticle: (input: ArticleInput) => Promise<PublishedArticle>;
+  onPublishArticle: (id: string) => Promise<PublishedArticle>;
+  onUnpublishArticle: (id: string) => Promise<PublishedArticle>;
+  onDeleteArticle: (id: string) => Promise<void>;
 }
 
-export function ContentStudioView({ adminToken, onSessionExpired, promos }: ContentStudioViewProps) {
+const EMPTY_CHECKLIST: Record<string, boolean> = Object.fromEntries(
+  COMPLIANCE_CHECKLIST.map((item) => [item.id, false])
+);
+
+export function ContentStudioView({
+  adminToken,
+  onSessionExpired,
+  promos,
+  articles,
+  onSaveArticle,
+  onPublishArticle,
+  onUnpublishArticle,
+  onDeleteArticle,
+}: ContentStudioViewProps) {
   const [topic, setTopic] = useState('Promo Kopi Gula Aren & Ayam Geprek Viral Tanggal Tua');
   const [targetPlatform, setTargetPlatform] = useState('TikTok Ads & Instagram Reels');
   const [city, setCity] = useState('Jabodetabek, Bandung & Surabaya');
@@ -21,6 +55,24 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
   const [content, setContent] = useState<GeneratedTrendContent | null>(null);
   const [activeTab, setActiveTab] = useState<'article' | 'ugc'>('ugc');
   const [copiedMode, setCopiedMode] = useState<'article' | 'ugc' | null>(null);
+
+  // --- Publish artikel ---
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [artTitle, setArtTitle] = useState('');
+  const [artExcerpt, setArtExcerpt] = useState('');
+  const [artBody, setArtBody] = useState('');
+  const [artAffiliateUrl, setArtAffiliateUrl] = useState('');
+  const [artMerchant, setArtMerchant] = useState('');
+  const [checklist, setChecklist] = useState<Record<string, boolean>>(EMPTY_CHECKLIST);
+  const [publishErrors, setPublishErrors] = useState<string[]>([]);
+  const [publishNotice, setPublishNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [busyArticleId, setBusyArticleId] = useState<string | null>(null);
+
+  const urlCheck = useMemo(() => validateAffiliateUrl(artAffiliateUrl), [artAffiliateUrl]);
+  const checklistComplete = isChecklistComplete(checklist);
+  const canPublish =
+    checklistComplete && urlCheck.ok && artTitle.trim().length >= 5 && artBody.trim().length >= 30;
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,14 +129,135 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
     }
   };
 
+  const handlePrefillFromAi = () => {
+    if (!content) return;
+    setArtTitle(content.article.title);
+    setArtExcerpt(content.article.metaDescription);
+    setArtBody(
+      `${content.article.intro}\n\n${content.article.sections
+        .map((s) => `${s.heading}\n${s.body}`)
+        .join('\n\n')}`
+    );
+    const selected = promos.find((p) => p.id === promoMenuId);
+    if (selected) setArtMerchant(selected.merchant);
+    setPublishNotice('Draf artikel diisi dari hasil generate AI. Periksa isinya, tempel tautan asli, lalu centang checklist sebelum publish.');
+    setPublishErrors([]);
+  };
+
+  const resetPublishForm = () => {
+    setEditingId(null);
+    setArtTitle('');
+    setArtExcerpt('');
+    setArtBody('');
+    setArtAffiliateUrl('');
+    setArtMerchant('');
+    setChecklist(EMPTY_CHECKLIST);
+    setPublishErrors([]);
+  };
+
+  const handleSave = async (status: 'draft' | 'published') => {
+    setPublishErrors([]);
+    setPublishNotice(null);
+    const input: ArticleInput = {
+      id: editingId || undefined,
+      title: artTitle.trim(),
+      excerpt: artExcerpt.trim(),
+      body: artBody.trim(),
+      affiliateUrl: artAffiliateUrl.trim(),
+      merchant: artMerchant.trim(),
+      status,
+      complianceConfirmed: checklistComplete,
+    };
+    const errors = validateArticleContent(input);
+    if (status === 'published') {
+      if (!checklistComplete) {
+        errors.push('Centang semua checklist kepatuhan sebelum publish.');
+      }
+      if (!urlCheck.ok) {
+        errors.push('Tautan Shopee belum valid — tempel tautan asli dari aplikasi Shopee.');
+      }
+    }
+    if (errors.length > 0) {
+      setPublishErrors(errors);
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await onSaveArticle(input);
+      setPublishNotice(
+        status === 'published'
+          ? `Artikel "${saved.title}" berhasil dipublish dan kini tampil di bagian Artikel.`
+          : `Draf "${saved.title}" berhasil disimpan.`
+      );
+      resetPublishForm();
+      trackGa4Event('article_saved', { status, article_id: saved.id });
+    } catch (err) {
+      setPublishErrors([err instanceof Error ? err.message : 'Gagal menyimpan artikel.']);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleEditArticle = (article: PublishedArticle) => {
+    setEditingId(article.id);
+    setArtTitle(article.title);
+    setArtExcerpt(article.excerpt);
+    setArtBody(article.body);
+    setArtAffiliateUrl(article.affiliateUrl);
+    setArtMerchant(article.merchant);
+    setChecklist(EMPTY_CHECKLIST);
+    setPublishErrors([]);
+    setPublishNotice('Mengedit artikel. Centang ulang checklist kepatuhan sebelum publish kembali.');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handlePublishExisting = async (id: string) => {
+    setPublishErrors([]);
+    setBusyArticleId(id);
+    try {
+      await onPublishArticle(id);
+      setPublishNotice('Artikel berhasil dipublish.');
+    } catch (err) {
+      setPublishErrors([err instanceof Error ? err.message : 'Gagal mempublish artikel.']);
+    } finally {
+      setBusyArticleId(null);
+    }
+  };
+
+  const handleUnpublishExisting = async (id: string) => {
+    setBusyArticleId(id);
+    try {
+      await onUnpublishArticle(id);
+      setPublishNotice('Artikel diubah menjadi draf dan tidak lagi tampil di situs publik.');
+    } catch (err) {
+      setPublishErrors([err instanceof Error ? err.message : 'Gagal mengubah artikel menjadi draf.']);
+    } finally {
+      setBusyArticleId(null);
+    }
+  };
+
+  const handleDeleteExisting = async (id: string) => {
+    if (!window.confirm('Hapus artikel ini secara permanen?')) return;
+    setBusyArticleId(id);
+    try {
+      await onDeleteArticle(id);
+      setPublishNotice('Artikel berhasil dihapus.');
+      if (editingId === id) resetPublishForm();
+    } catch (err) {
+      setPublishErrors([err instanceof Error ? err.message : 'Gagal menghapus artikel.']);
+    } finally {
+      setBusyArticleId(null);
+    }
+  };
+
   return (
     <div className="space-y-8">
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-          Generator Artikel &amp; Video UGC Iklan (Deteksi Tren Real-Time)
+          Generator Artikel &amp; Video UGC (Deteksi Tren Real-Time)
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Deteksi tren kuliner Indonesia terkini melalui Google Search secara langsung, lalu hasilkan artikel SEO &amp; naskah video UGC siap rekam untuk iklan Anda.
+          Deteksi tren kuliner Indonesia terkini melalui Google Search secara langsung, lalu hasilkan artikel SEO &amp; naskah video UGC siap rekam.
         </p>
       </div>
 
@@ -93,19 +266,19 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
         <form onSubmit={handleGenerate} className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-6 space-y-4">
           <div className="space-y-3 text-xs">
             <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">Topik / Sudut Pandang Promo</span>
+              <span className="font-semibold text-slate-700">Topik / Sudut Pandang</span>
               <textarea
                 rows={3}
                 required
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
-                placeholder="Contoh: Promo makan siang hemat di bawah 25rb pakai ShopeeFood"
+                placeholder="Contoh: Rekomendasi makan siang hemat di bawah 25rb"
               />
             </label>
 
             <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">Merchant &amp; Voucher Utama</span>
+              <span className="font-semibold text-slate-700">Merchant Utama</span>
               <select
                 value={promoMenuId}
                 onChange={(e) => setPromoMenuId(e.target.value)}
@@ -113,7 +286,7 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
               >
                 {promos.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.merchant} ({formatRupiah(p.promoPrice)} · {p.shopeeVoucherCode})
+                    {p.merchant} — {p.menuName}
                   </option>
                 ))}
               </select>
@@ -153,9 +326,7 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
           </button>
 
           {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-              {error}
-            </div>
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">{error}</div>
           )}
         </form>
 
@@ -168,12 +339,11 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
               </div>
               <h2 className="text-base font-bold text-slate-900">Siap Mendeteksi Tren Kuliner Indonesia</h2>
               <p className="mx-auto max-w-md text-xs leading-relaxed text-slate-600">
-                Tekan tombol di samping untuk memindai tren makanan dan promo terbaru di web secara real-time, lalu dapatkan artikel SEO lengkap dan storyboard video UGC iklan berkonversi tinggi.
+                Tekan tombol di samping untuk memindai tren makanan terbaru di web secara real-time, lalu dapatkan artikel SEO lengkap dan storyboard video UGC.
               </p>
             </div>
           ) : (
             <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-              {/* Detected Real-Time Trends Summary */}
               <div className="border-b border-slate-200 bg-[#FFF4F1]/60 p-5 space-y-2">
                 <div className="text-xs font-bold text-[#EE4D2D]">Tren Real-Time Terdeteksi</div>
                 <p className="text-sm text-slate-800 leading-relaxed">{content.trendSummary}</p>
@@ -199,7 +369,6 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
                 )}
               </div>
 
-              {/* Switcher between UGC Video & SEO Article */}
               <div className="flex items-center justify-between border-b border-slate-200 px-6 py-3">
                 <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
                   <button
@@ -210,7 +379,7 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
                     }`}
                   >
                     <Video className="h-3.5 w-3.5" />
-                    <span>Video UGC Iklan ({content.ugcVideo.durationSec}d)</span>
+                    <span>Video UGC ({content.ugcVideo.durationSec}d)</span>
                   </button>
                   <button
                     type="button"
@@ -220,18 +389,28 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
                     }`}
                   >
                     <FileText className="h-3.5 w-3.5" />
-                    <span>Artikel SEO Affiliate</span>
+                    <span>Artikel SEO</span>
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleCopyContent(activeTab)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#EE4D2D] hover:text-[#EE4D2D]"
-                >
-                  {copiedMode === activeTab ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>{copiedMode === activeTab ? 'Disalin' : 'Salin Naskah'}</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePrefillFromAi}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#EE4D2D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#D73E1F]"
+                  >
+                    <Megaphone className="h-3.5 w-3.5" />
+                    <span>Isi ke Form Publish</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyContent(activeTab)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#EE4D2D] hover:text-[#EE4D2D]"
+                  >
+                    {copiedMode === activeTab ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{copiedMode === activeTab ? 'Disalin' : 'Salin Naskah'}</span>
+                  </button>
+                </div>
               </div>
 
               {activeTab === 'ugc' ? (
@@ -256,9 +435,7 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
                     <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 overflow-hidden">
                       {content.ugcVideo.shots.map((shot, i) => (
                         <div key={i} className="grid grid-cols-1 sm:grid-cols-12 gap-3 p-3.5 text-xs">
-                          <div className="sm:col-span-3 font-mono font-semibold text-[#EE4D2D] tabular-nums">
-                            {shot.timeRange}
-                          </div>
+                          <div className="sm:col-span-3 font-mono font-semibold text-[#EE4D2D] tabular-nums">{shot.timeRange}</div>
                           <div className="sm:col-span-5 text-slate-800">
                             <span className="font-semibold">Visual: </span>
                             {shot.visual}
@@ -282,7 +459,7 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
                       </ul>
                     </div>
                     <div className="rounded-lg border border-slate-200 p-3.5 space-y-1">
-                      <div className="font-bold text-slate-700">Caption &amp; Hashtag Iklan</div>
+                      <div className="font-bold text-slate-700">Caption &amp; Hashtag</div>
                       <p className="text-slate-600 leading-relaxed">{content.ugcVideo.captionAndHashtags}</p>
                     </div>
                   </div>
@@ -311,6 +488,226 @@ export function ContentStudioView({ adminToken, onSessionExpired, promos }: Cont
           )}
         </div>
       </div>
+
+      {/* --- Publish Artikel --- */}
+      <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="border-b border-slate-200 px-6 py-4">
+          <h2 className="text-lg font-bold text-slate-900">Publish Artikel dengan Tautan Shopee</h2>
+          <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+            Tempel tautan asli yang disalin dari aplikasi Shopee, isi artikel, centang semua
+            checklist kepatuhan, lalu publish. Artikel yang dipublish tampil di bagian
+            Artikel pada situs publik. Tautan hanya terbuka saat pengunjung mengkliknya.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 p-6">
+          <div className="space-y-4 text-xs">
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">Judul Artikel *</span>
+              <input
+                type="text"
+                required
+                value={artTitle}
+                onChange={(e) => setArtTitle(e.target.value)}
+                placeholder="Contoh: Rekomendasi Ayam Geprek Pedas Favorit di Jakarta Selatan"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">Merchant (opsional)</span>
+              <input
+                type="text"
+                value={artMerchant}
+                onChange={(e) => setArtMerchant(e.target.value)}
+                placeholder="Contoh: Ayam Geprek Bensu Kemang"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">Ringkasan singkat (opsional)</span>
+              <textarea
+                rows={2}
+                value={artExcerpt}
+                onChange={(e) => setArtExcerpt(e.target.value)}
+                placeholder="Satu-dua kalimat pengantar artikel."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">Isi Artikel *</span>
+              <textarea
+                rows={10}
+                required
+                value={artBody}
+                onChange={(e) => setArtBody(e.target.value)}
+                placeholder="Tulis artikel orisinal. Jangan menulis harga, diskon, atau kode voucher karangan, dan jangan menyebut merek ShopeeFood."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">Tautan Shopee asli (dari aplikasi Shopee) *</span>
+              <input
+                type="url"
+                required
+                value={artAffiliateUrl}
+                onChange={(e) => setArtAffiliateUrl(e.target.value)}
+                placeholder="https://shope.ee/... atau https://shopee.co.id/..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
+              />
+              {artAffiliateUrl.trim() && (
+                <span className={urlCheck.ok ? 'font-medium text-emerald-700' : 'font-medium text-red-600'}>
+                  {urlCheck.ok ? 'Tautan Shopee valid.' : urlCheck.error}
+                </span>
+              )}
+            </label>
+          </div>
+
+          <div className="space-y-4">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-3">
+              <h3 className="text-sm font-bold text-amber-900">Checklist Kepatuhan (S&amp;K Program Shopee)</h3>
+              <p className="text-xs text-amber-800 leading-relaxed">
+                Publish diblokir sampai semua checklist dicentang dan tautan lolos validasi.
+              </p>
+              <div className="space-y-2.5">
+                {COMPLIANCE_CHECKLIST.map((item) => (
+                  <label key={item.id} className="flex items-start gap-2.5 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={checklist[item.id] === true}
+                      onChange={(e) => setChecklist((prev) => ({ ...prev, [item.id]: e.target.checked }))}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#EE4D2D]"
+                    />
+                    <span>
+                      <span className="font-semibold text-slate-900">{item.label}</span>
+                      <span className="block text-slate-600">{item.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {publishErrors.length > 0 && (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 space-y-1">
+                {publishErrors.map((msg, i) => (
+                  <p key={i}>• {msg}</p>
+                ))}
+              </div>
+            )}
+            {publishNotice && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+                {publishNotice}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => handleSave('draft')}
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:border-[#EE4D2D] hover:text-[#EE4D2D] disabled:opacity-60"
+              >
+                <span>{editingId ? 'Simpan Perubahan (Draf)' : 'Simpan sebagai Draf'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSave('published')}
+                disabled={saving || !canPublish}
+                title={!canPublish ? 'Lengkapi judul, isi, tautan Shopee yang valid, dan semua checklist.' : undefined}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#EE4D2D] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#D73E1F] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Megaphone className="h-3.5 w-3.5" />
+                <span>{saving ? 'Menyimpan...' : editingId ? 'Publish Perubahan' : 'Publish Artikel'}</span>
+              </button>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={resetPublishForm}
+                  className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal Edit
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Daftar artikel */}
+        <div className="border-t border-slate-200 px-6 py-4">
+          <h3 className="text-sm font-bold text-slate-900">
+            Artikel Saya ({articles.length})
+          </h3>
+          {articles.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-500">
+              Belum ada artikel. Buat artikel dari generator di atas atau isi form publish secara manual.
+            </p>
+          ) : (
+            <div className="mt-3 divide-y divide-slate-100">
+              {articles.map((article) => (
+                <div key={article.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                          article.status === 'published'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {article.status === 'published' ? 'Published' : 'Draf'}
+                      </span>
+                      <span className="text-xs text-slate-500 tabular-nums">{article.clicks} klik</span>
+                    </div>
+                    <p className="mt-1 text-sm font-semibold text-slate-900 truncate">{article.title}</p>
+                    <p className="text-xs text-slate-500 truncate font-mono">{article.affiliateUrl}</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleEditArticle(article)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#EE4D2D] hover:text-[#EE4D2D]"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>Edit</span>
+                    </button>
+                    {article.status === 'published' ? (
+                      <button
+                        type="button"
+                        disabled={busyArticleId === article.id}
+                        onClick={() => handleUnpublishExisting(article.id)}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-amber-500 hover:text-amber-700 disabled:opacity-60"
+                      >
+                        Unpublish
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyArticleId === article.id}
+                        onClick={() => handlePublishExisting(article.id)}
+                        className="rounded-lg bg-[#EE4D2D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#D73E1F] disabled:opacity-60"
+                      >
+                        Publish
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busyArticleId === article.id}
+                      onClick={() => handleDeleteExisting(article.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 hover:border-red-300 hover:bg-red-50 disabled:opacity-60"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Hapus</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

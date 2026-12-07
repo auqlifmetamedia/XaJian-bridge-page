@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Cookie, Download, MousePointerClick, TrendingUp } from 'lucide-react';
-import type { AdCampaign, ClickEvent, CookieStatus, PeriodReportPoint, ReportPeriod } from '../types';
+import { Download, MousePointerClick, TrendingUp } from 'lucide-react';
+import type { AdCampaign, ClickEvent, PeriodReportPoint, ReportPeriod } from '../types';
 import { downloadCsv, formatNumberId, formatPlatformLabel, formatRelativeTimeId, formatRupiah } from '../utils/format';
 import { trackGa4Event } from '../utils/ga4';
 
@@ -8,20 +8,11 @@ interface AnalyticsReportsViewProps {
   clicks: ClickEvent[];
   campaigns: AdCampaign[];
   reports: Record<ReportPeriod, PeriodReportPoint[]>;
-  cookieStatus: CookieStatus;
-  onTestCookiePlant: () => Promise<void>;
 }
 
-export function AnalyticsReportsView({
-  clicks,
-  campaigns,
-  reports,
-  cookieStatus,
-  onTestCookiePlant,
-}: AnalyticsReportsViewProps) {
+export function AnalyticsReportsView({ clicks, campaigns, reports }: AnalyticsReportsViewProps) {
   const [period, setPeriod] = useState<ReportPeriod>('harian');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const [planting, setPlanting] = useState(false);
 
   const activeSeries = reports[period];
 
@@ -63,15 +54,6 @@ export function AnalyticsReportsView({
     trackGa4Event('export_commission_report', { period });
   };
 
-  const handlePlantTestCookie = async () => {
-    setPlanting(true);
-    try {
-      await onTestCookiePlant();
-    } finally {
-      setPlanting(false);
-    }
-  };
-
   const totalCampaignRevenue = campaigns.reduce((s, c) => s + c.revenue, 0);
   const totalCampaignCommission = campaigns.reduce((s, c) => s + c.commission, 0);
 
@@ -83,7 +65,7 @@ export function AnalyticsReportsView({
             Analitik Konversi &amp; Laporan Komisi Otomatis
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Pantau klik real-time, atribusi cookie 7 hari, dan kalkulasi komisi harian, mingguan, serta bulanan per kampanye.
+            Pantau klik anonim yang tercatat, dan kalkulasi komisi harian, mingguan, serta bulanan per kampanye.
           </p>
         </div>
 
@@ -127,7 +109,7 @@ export function AnalyticsReportsView({
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium text-slate-500">Komisi Affiliate ({period})</div>
+          <div className="text-xs font-medium text-slate-500">Komisi ({period})</div>
           <div className="mt-1 text-2xl font-bold text-[#EE4D2D] font-mono tabular-nums">
             {formatRupiah(periodTotals.commission)}
           </div>
@@ -157,7 +139,7 @@ export function AnalyticsReportsView({
         </div>
       </div>
 
-      {/* Main Chart + 7-Day Cookie Engine Split */}
+      {/* Main Chart + Atribusi Klik (tanpa cookie atribusi sendiri) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white p-6 flex flex-col justify-between gap-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -171,7 +153,7 @@ export function AnalyticsReportsView({
             <div className="flex items-center gap-4 text-xs text-slate-600">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-sm bg-[#EE4D2D]" />
-                Komisi Affiliate
+                Komisi
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-sm bg-slate-300" />
@@ -238,64 +220,44 @@ export function AnalyticsReportsView({
           </div>
         </div>
 
-        {/* 7-Day Cookie Attribution Monitor */}
+        {/* Pencatatan Klik Anonim (tanpa cookie atribusi sendiri) */}
         <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-6 flex flex-col justify-between gap-5">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900">Pelacak Cookie 7 Hari</h2>
-              <Cookie className="h-5 w-5 text-[#EE4D2D]" />
+              <h2 className="text-base font-bold text-slate-900">Pencatatan Klik Anonim</h2>
+              <MousePointerClick className="h-5 w-5 text-[#EE4D2D]" />
             </div>
             <p className="text-xs leading-relaxed text-slate-600">
-              Setiap klik pengunjung pada link affiliate menanam cookie HTTP <span className="font-mono text-slate-800">{cookieStatus.cookieName}</span> selama 168 jam (7 hari) penuh untuk mengamankan komisi repeat order.
+              XaJian tidak menanam cookie atribusi sendiri dan tidak mensimulasikan
+              konversi. Setiap klik pada rekomendasi atau tautan hanya dicatat sebagai
+              hitungan anonim. Atribusi ditangani oleh Shopee saat pengunjung mengklik
+              tautan asli secara sukarela (S&amp;K Pasal 6.4).
             </p>
 
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2.5 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-slate-500">Status Atribusi</span>
-                <span className={`font-semibold ${cookieStatus.active ? 'text-emerald-700' : 'text-slate-700'}`}>
-                  {cookieStatus.active ? 'Aktif (Cookie Tertanam)' : 'Belum Ada Klik Aktif'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between font-mono tabular-nums">
-                <span className="text-slate-500 font-sans">Sisa Durasi</span>
-                <span className="font-semibold text-slate-900">
-                  {cookieStatus.active ? `${cookieStatus.remainingHours} / 168 Jam` : '0 Jam'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between font-mono">
-                <span className="text-slate-500 font-sans">SubID Aktif</span>
-                <span className="text-slate-900 truncate max-w-[160px]">{cookieStatus.subId || '-'}</span>
+                <span className="text-slate-500">Klik Tercatat (Sesi Ini)</span>
+                <span className="font-semibold text-slate-900 tabular-nums">{clicks.length}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-slate-500">Sumber Platform</span>
+                <span className="text-slate-500">Klik Terakhir</span>
                 <span className="font-medium text-slate-900">
-                  {cookieStatus.sourcePlatform ? formatPlatformLabel(cookieStatus.sourcePlatform) : '-'}
+                  {clicks[0] ? formatRelativeTimeId(clicks[0].timestamp) : '-'}
                 </span>
               </div>
-              <div className="flex items-center justify-between font-mono tabular-nums">
-                <span className="text-slate-500 font-sans">Kedaluwarsa</span>
-                <span className="text-slate-700">
-                  {cookieStatus.expiresAt
-                    ? new Date(cookieStatus.expiresAt).toLocaleDateString('id-ID', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                      })
-                    : '-'}
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Sumber Terakhir</span>
+                <span className="font-medium text-slate-900">
+                  {clicks[0] ? formatPlatformLabel(clicks[0].platform) : '-'}
                 </span>
               </div>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handlePlantTestCookie}
-            disabled={planting}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#EE4D2D] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#D73E1F] disabled:opacity-60 transition-colors"
-          >
-            <MousePointerClick className="h-4 w-4" />
-            <span>{planting ? 'Menanam Cookie...' : 'Uji Tanam Cookie 7 Hari Sekarang'}</span>
-          </button>
+          <p className="text-xs leading-relaxed text-slate-500">
+            Data komisi yang tampil di dasbor ini berasal dari laporan Shopee dan
+            kampanye iklan — bukan dari cookie yang ditanam situs ini.
+          </p>
         </div>
       </div>
 
@@ -303,7 +265,7 @@ export function AnalyticsReportsView({
       <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
           <div>
-            <h2 className="text-base font-bold text-slate-900">Akurasi Pendapatan per Kampanye ShopeeFood</h2>
+            <h2 className="text-base font-bold text-slate-900">Akurasi Pendapatan per Kampanye</h2>
             <p className="text-xs text-slate-500">Rincian konversi dan komisi bersih berdasarkan platform pengakuisisi.</p>
           </div>
           <TrendingUp className="h-4 w-4 text-[#EE4D2D]" />
@@ -347,7 +309,7 @@ export function AnalyticsReportsView({
       {/* Live Click Attribution Log */}
       <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200">
-          <h2 className="text-base font-bold text-slate-900">Log Klik &amp; Atribusi Cookie Terbaru</h2>
+          <h2 className="text-base font-bold text-slate-900">Log Klik Terbaru</h2>
           <p className="text-xs text-slate-500">Diperbarui langsung setiap ada pengunjung mengklik link promo.</p>
         </div>
 
@@ -378,7 +340,7 @@ export function AnalyticsReportsView({
                   </td>
                   <td className="px-4 py-3">
                     <span className={`font-semibold ${clk.converted ? 'text-emerald-700' : 'text-slate-600'}`}>
-                      {clk.converted ? 'Order Berhasil' : 'Cookie 7 Hari Aktif'}
+                      {clk.converted ? 'Order Berhasil' : 'Klik tercatat'}
                     </span>
                   </td>
                   <td className="px-6 py-3 text-right font-mono tabular-nums font-semibold text-slate-900">

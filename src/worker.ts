@@ -1,23 +1,20 @@
-import {
-  DEFAULT_GA4_MEASUREMENT_ID,
-  INITIAL_PUBLIC_PROMOS,
-  INITIAL_PUBLIC_VOUCHERS,
-  PUBLIC_VOUCHER_SAMPLES,
-} from './data/catalog.ts';
+import { DEFAULT_GA4_MEASUREMENT_ID, INITIAL_PUBLIC_PROMOS } from './data/catalog.ts';
 import type {
   AdCampaign,
   AdPlatform,
   AiBidRecommendation,
   AppStatePayload,
+  ArticleInput,
   ClickEvent,
-  CookieStatus,
   CrmLead,
   GeneratedTrendContent,
   OptimizedLink,
   PromoMenu,
+  PublishedArticle,
   RealtimeNotification,
   ReportPeriod,
 } from './types.ts';
+import { isShopeeAffiliateUrl, validateArticleContent } from './utils/affiliateLink.ts';
 
 interface AssetsFetcher {
   fetch(request: Request): Promise<Response>;
@@ -32,8 +29,6 @@ interface WorkerEnv {
   GA4_MEASUREMENT_ID?: string;
 }
 
-const COOKIE_NAME = 'xajian_aff_ref';
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
 let fallbackSecretHex: string | null = null;
@@ -222,67 +217,6 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function parseCookies(cookieHeader: string | null): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (!cookieHeader) return result;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx > -1) {
-      const key = part.slice(0, idx).trim();
-      const val = part.slice(idx + 1).trim();
-      try {
-        result[key] = decodeURIComponent(val);
-      } catch {
-        result[key] = val;
-      }
-    }
-  }
-  return result;
-}
-
-function readCookieStatus(request: Request): CookieStatus {
-  const cookies = parseCookies(request.headers.get('cookie'));
-  const raw = cookies[COOKIE_NAME];
-  if (!raw) {
-    return {
-      active: false,
-      cookieName: COOKIE_NAME,
-      affRef: null,
-      sourcePlatform: null,
-      subId: null,
-      setAt: null,
-      expiresAt: null,
-      remainingHours: 0,
-    };
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    const expiresMs = new Date(parsed.expiresAt).getTime();
-    const diffMs = Math.max(0, expiresMs - Date.now());
-    return {
-      active: diffMs > 0,
-      cookieName: COOKIE_NAME,
-      affRef: parsed.affRef ?? null,
-      sourcePlatform: parsed.sourcePlatform ?? null,
-      subId: parsed.subId ?? null,
-      setAt: parsed.setAt ?? null,
-      expiresAt: parsed.expiresAt ?? null,
-      remainingHours: Math.round(diffMs / (1000 * 60 * 60)),
-    };
-  } catch {
-    return {
-      active: false,
-      cookieName: COOKIE_NAME,
-      affRef: null,
-      sourcePlatform: null,
-      subId: null,
-      setAt: null,
-      expiresAt: null,
-      remainingHours: 0,
-    };
-  }
-}
-
 function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
     status,
@@ -298,7 +232,7 @@ function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, 
 const initialCampaigns: AdCampaign[] = [
   {
     id: 'cmp-tiktok-01',
-    name: 'TikTok UGC Viral Makan Siang Hemat 45%',
+    name: 'TikTok UGC — Makan Siang Hemat',
     platform: 'tiktok_ads',
     status: 'Aktif',
     dailyBudget: 850000,
@@ -316,7 +250,7 @@ const initialCampaigns: AdCampaign[] = [
   },
   {
     id: 'cmp-meta-02',
-    name: 'Facebook & IG Reels — Bundling Kopi Gula Aren',
+    name: 'Facebook & IG Reels — Kopi Gula Aren',
     platform: 'facebook_ads',
     status: 'Aktif',
     dailyBudget: 650000,
@@ -334,7 +268,7 @@ const initialCampaigns: AdCampaign[] = [
   },
   {
     id: 'cmp-google-03',
-    name: 'Google Search — Kode Voucher ShopeeFood Hari Ini',
+    name: 'Google Search — Promo Kuliner Hari Ini',
     platform: 'google_ads',
     status: 'Aktif',
     dailyBudget: 500000,
@@ -347,7 +281,7 @@ const initialCampaigns: AdCampaign[] = [
     currentBidCpc: 266,
     targetRoas: 1.8,
     aiAutoBid: true,
-    lastAiAction: 'Exact match "promo shopeefood hari ini" konversi 10.02%',
+    lastAiAction: 'Exact match "promo kuliner hari ini" konversi 10.02%',
     optimizedUrl: '/api/r/gads-voucher-sf?utm_source=google_ads&sub_id=gs_voucher_intent',
   },
 ];
@@ -360,13 +294,12 @@ const initialClicks: ClickEvent[] = [
     menuName: 'Paket Geprek Sambal Bawang + Es Teh Manis',
     merchant: 'Ayam Geprek Bensu Kemang',
     platform: 'tiktok_ads',
-    campaignName: 'TikTok UGC Viral Makan Siang Hemat 45%',
+    campaignName: 'TikTok UGC — Makan Siang Hemat',
     subId: 'tt_ugc_lunch',
     city: 'Jakarta Selatan',
-    cookieExpiresAt: new Date(Date.now() + SEVEN_DAYS_MS).toISOString(),
-    converted: true,
-    orderValue: 59400,
-    commissionEarned: 5049,
+    converted: false,
+    orderValue: 0,
+    commissionEarned: 0,
   },
   {
     id: 'clk-902',
@@ -375,13 +308,12 @@ const initialClicks: ClickEvent[] = [
     menuName: '2x Es Kopi Susu Mantan (Gula Aren)',
     merchant: 'Kopi Kenangan Senopati',
     platform: 'facebook_ads',
-    campaignName: 'Facebook & IG Reels — Bundling Kopi Gula Aren',
+    campaignName: 'Facebook & IG Reels — Kopi Gula Aren',
     subId: 'fb_reels_kopi',
     city: 'Jakarta Selatan',
-    cookieExpiresAt: new Date(Date.now() + SEVEN_DAYS_MS).toISOString(),
-    converted: true,
-    orderValue: 79200,
-    commissionEarned: 7128,
+    converted: false,
+    orderValue: 0,
+    commissionEarned: 0,
   },
   {
     id: 'clk-903',
@@ -390,60 +322,18 @@ const initialClicks: ClickEvent[] = [
     menuName: 'Mie Hompimpa Level 3 + Udang Keju + Pangsit',
     merchant: 'Mie Gacoan Dago',
     platform: 'google_ads',
-    campaignName: 'Google Search — Kode Voucher ShopeeFood Hari Ini',
+    campaignName: 'Google Search — Promo Kuliner Hari Ini',
     subId: 'gs_voucher_intent',
     city: 'Bandung',
-    cookieExpiresAt: new Date(Date.now() + SEVEN_DAYS_MS).toISOString(),
-    converted: true,
-    orderValue: 64000,
-    commissionEarned: 5120,
+    converted: false,
+    orderValue: 0,
+    commissionEarned: 0,
   },
 ];
 
-const initialOptimizedLinks: OptimizedLink[] = [
-  {
-    id: 'lnk-1',
-    slug: 'tiktok-lunch-45',
-    shortUrl: '/api/r/tiktok-lunch-45?utm_source=tiktok_ads&sub_id=tt_ugc_lunch',
-    destinationUrl: 'https://shopeefood.co.id/promo/geprek-bensu-kemang',
-    merchant: 'Ayam Geprek Bensu Kemang',
-    platform: 'tiktok_ads',
-    campaignTag: 'makan_siang_hemat_45',
-    subId: 'tt_ugc_lunch',
-    predictedLiftPct: 24,
-    clicks: 8420,
-    conversions: 794,
-    createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-  },
-  {
-    id: 'lnk-2',
-    slug: 'meta-kopi-aren',
-    shortUrl: '/api/r/meta-kopi-aren?utm_source=facebook_ads&sub_id=fb_reels_kopi',
-    destinationUrl: 'https://shopeefood.co.id/promo/kopi-kenangan-aren',
-    merchant: 'Kopi Kenangan Senopati',
-    platform: 'facebook_ads',
-    campaignTag: 'ngopi_sore_bundle',
-    subId: 'fb_reels_kopi',
-    predictedLiftPct: 19,
-    clicks: 6180,
-    conversions: 541,
-    createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-  },
-  {
-    id: 'lnk-3',
-    slug: 'gads-voucher-sf',
-    shortUrl: '/api/r/gads-voucher-sf?utm_source=google_ads&sub_id=gs_voucher_intent',
-    destinationUrl: 'https://shopeefood.co.id/promo/mie-gacoan-dago',
-    merchant: 'Mie Gacoan Dago',
-    platform: 'google_ads',
-    campaignTag: 'search_voucher_hari_ini',
-    subId: 'gs_voucher_intent',
-    predictedLiftPct: 28,
-    clicks: 5290,
-    conversions: 562,
-    createdAt: new Date(Date.now() - 86400000).toISOString(),
-  },
-];
+const initialOptimizedLinks: OptimizedLink[] = [];
+// Tautan teroptimasi hanya dibuat admin dari tautan Shopee asli (lihat /api/links/optimize).
+
 
 const initialCrmLeads: CrmLead[] = [
   {
@@ -495,23 +385,12 @@ const initialCrmLeads: CrmLead[] = [
 
 const state: AppStatePayload = {
   promos: INITIAL_PUBLIC_PROMOS,
+  articles: [],
   clicks: initialClicks,
   campaigns: initialCampaigns,
   optimizedLinks: initialOptimizedLinks,
   crmLeads: initialCrmLeads,
-  notifications: [
-    ...INITIAL_PUBLIC_VOUCHERS,
-    {
-      id: 'notif-2',
-      type: 'transaction_success',
-      title: 'Transaksi Berhasil via TikTok Ads',
-      message: 'Order ShopeeFood Rp59.400 (Ayam Geprek Bensu) tercatat dalam jendela cookie 7 hari.',
-      platform: 'tiktok_ads',
-      amount: 5049,
-      timestamp: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
-      read: false,
-    },
-  ],
+  notifications: [],
   reports: {
     harian: [
       { label: '08.00', clicks: 410, conversions: 38, adSpend: 92000, grossSales: 1920000, commission: 163200 },
@@ -541,20 +420,20 @@ const state: AppStatePayload = {
   ga4MeasurementId: DEFAULT_GA4_MEASUREMENT_ID,
 };
 
-function recordAffiliateClick(params: {
+/**
+ * Pencatatan klik ANONIM saja (S&K Pasal 6.4). Tidak menanam cookie atribusi,
+ * tidak mensimulasikan konversi/komisi, dan tidak mengarang nilai order.
+ * Atribusi ditangani oleh Shopee saat pengunjung mengklik tautan asli.
+ */
+function recordAnonymousClick(params: {
   menuId: string;
   platform: AdPlatform;
   subId?: string;
   campaignName?: string;
   city?: string;
-  simulateConversion?: boolean;
 }) {
   const promo: PromoMenu = state.promos.find((p) => p.id === params.menuId) ?? state.promos[0];
-  const converted = params.simulateConversion ?? Math.random() < 0.45;
-  const orderValue = converted ? promo.promoPrice * (Math.floor(Math.random() * 2) + 1) : 0;
-  const commissionEarned = converted ? Math.round(orderValue * promo.commissionRate) : 0;
   const now = new Date();
-  const expires = new Date(now.getTime() + SEVEN_DAYS_MS);
 
   const clickEvent: ClickEvent = {
     id: `clk-${Date.now().toString().slice(-5)}`,
@@ -566,14 +445,13 @@ function recordAffiliateClick(params: {
     campaignName:
       params.campaignName ||
       (params.platform === 'organic'
-        ? 'Etalase Organik Xajian'
+        ? 'Etalase Organik XaJian'
         : `Kampanye ${params.platform.replace('_ads', '').toUpperCase()} Ads`),
     subId: params.subId || promo.subIdDefault,
     city: params.city || promo.city,
-    cookieExpiresAt: expires.toISOString(),
-    converted,
-    orderValue,
-    commissionEarned,
+    converted: false,
+    orderValue: 0,
+    commissionEarned: 0,
   };
 
   state.clicks.unshift(clickEvent);
@@ -582,14 +460,66 @@ function recordAffiliateClick(params: {
   const matchedCamp = state.campaigns.find((c) => c.platform === params.platform);
   if (matchedCamp) {
     matchedCamp.clicks += 1;
-    if (converted) {
-      matchedCamp.conversions += 1;
-      matchedCamp.revenue += orderValue;
-      matchedCamp.commission += commissionEarned;
-    }
   }
 
-  return { clickEvent, promo, expiresAt: expires.toISOString() };
+  return { clickEvent, promo };
+}
+
+/** Validasi + normalisasi input artikel; dipakai semua endpoint admin artikel. */
+function validateArticleInput(body: unknown): { article: ArticleInput | null; errors: string[] } {
+  const raw = (body || {}) as Partial<ArticleInput>;
+  const article: ArticleInput = {
+    id: typeof raw.id === 'string' ? raw.id.trim() : undefined,
+    title: typeof raw.title === 'string' ? raw.title : '',
+    excerpt: typeof raw.excerpt === 'string' ? raw.excerpt.slice(0, 500) : '',
+    body: typeof raw.body === 'string' ? raw.body : '',
+    affiliateUrl: typeof raw.affiliateUrl === 'string' ? raw.affiliateUrl.trim() : '',
+    merchant: typeof raw.merchant === 'string' ? raw.merchant.slice(0, 120) : '',
+    status: raw.status === 'published' ? 'published' : 'draft',
+    complianceConfirmed: raw.complianceConfirmed === true,
+  };
+  const errors = validateArticleContent(article);
+  if (article.status === 'published' && !article.complianceConfirmed) {
+    errors.push('Checklist kepatuhan harus dicentang semua sebelum publish.');
+  }
+  return { article, errors };
+}
+
+function saveArticle(input: ArticleInput): PublishedArticle {
+  const now = new Date().toISOString();
+  if (input.id) {
+    const existing = state.articles.find((a) => a.id === input.id);
+    if (existing) {
+      existing.title = input.title;
+      existing.excerpt = input.excerpt;
+      existing.body = input.body;
+      existing.affiliateUrl = input.affiliateUrl;
+      existing.merchant = input.merchant;
+      existing.status = input.status;
+      existing.updatedAt = now;
+      return existing;
+    }
+  }
+  const created: PublishedArticle = {
+    id: `art-${Date.now().toString(36)}`,
+    title: input.title,
+    excerpt: input.excerpt,
+    body: input.body,
+    affiliateUrl: input.affiliateUrl,
+    merchant: input.merchant,
+    status: input.status,
+    clicks: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  state.articles.unshift(created);
+  return created;
+}
+
+function publicArticles(): PublishedArticle[] {
+  return [...state.articles]
+    .filter((a) => a.status === 'published')
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
 }
 
 async function callGeminiRest(env: WorkerEnv, prompt: string, useSearch = false) {
@@ -642,7 +572,7 @@ export default {
     if (pathname === '/api/state' && request.method === 'GET') {
       return jsonResponse({
         promos: state.promos,
-        notifications: state.notifications.filter((n) => n.type === 'new_voucher'),
+        notifications: state.notifications,
         ga4MeasurementId: gaId,
       });
     }
@@ -658,6 +588,20 @@ export default {
       });
     }
 
+    // Artikel publik (hanya yang berstatus published)
+    if (pathname === '/api/articles' && request.method === 'GET') {
+      return jsonResponse({ articles: publicArticles() });
+    }
+
+    // Hitungan klik anonim pada tautan artikel (tanpa cookie, tanpa redirect)
+    if (pathname.startsWith('/api/articles/') && pathname.endsWith('/click') && request.method === 'POST') {
+      const id = pathname.slice('/api/articles/'.length, -'/click'.length);
+      const article = state.articles.find((a) => a.id === id);
+      if (!article) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
+      article.clicks += 1;
+      return jsonResponse({ ok: true, clicks: article.clicks });
+    }
+
     if (pathname === '/api/track-click' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as {
         menuId?: string;
@@ -667,34 +611,15 @@ export default {
         city?: string;
       };
       const platform = body.platform || 'organic';
-      const { clickEvent, promo } = recordAffiliateClick({
+      // Hitungan klik anonim saja: tanpa cookie, tanpa redirect, tanpa simulasi konversi.
+      recordAnonymousClick({
         menuId: body.menuId || 'sf-geprek-01',
         platform,
         subId: body.subId,
         campaignName: body.campaignName,
         city: body.city,
       });
-
-      const cookieValue = encodeURIComponent(
-        JSON.stringify({
-          affRef: `xj_${promo.id}_${clickEvent.subId}`,
-          sourcePlatform: platform,
-          subId: clickEvent.subId,
-          setAt: new Date().toISOString(),
-          expiresAt: clickEvent.cookieExpiresAt,
-        })
-      );
-
-      return jsonResponse(
-        {
-          ok: true,
-          redirectTarget: `${promo.affiliateBaseUrl}?utm_source=${platform}&sub_id=${encodeURIComponent(clickEvent.subId)}`,
-        },
-        200,
-        {
-          'Set-Cookie': `${COOKIE_NAME}=${cookieValue}; Max-Age=604800; Path=/; SameSite=Lax`,
-        }
-      );
+      return jsonResponse({ ok: true });
     }
 
     if (pathname.startsWith('/api/r/') && request.method === 'GET') {
@@ -708,30 +633,21 @@ export default {
 
       if (link) link.clicks += 1;
 
-      const { clickEvent, expiresAt } = recordAffiliateClick({
+      // Hitungan klik anonim saja — tanpa cookie, tanpa simulasi konversi.
+      recordAnonymousClick({
         menuId: promo.id,
         platform: link ? link.platform : utmSource,
         subId,
         campaignName: link ? link.campaignTag : 'Shortlink Redirect',
-        simulateConversion: true,
       });
 
-      const cookieValue = encodeURIComponent(
-        JSON.stringify({
-          affRef: `xj_${promo.id}_${subId}`,
-          sourcePlatform: clickEvent.platform,
-          subId,
-          setAt: new Date().toISOString(),
-          expiresAt,
-        })
-      );
-
+      const destination = link && isShopeeAffiliateUrl(link.destinationUrl) ? link.destinationUrl : null;
       const html = `<!doctype html>
 <html lang="id">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Mengarahkan ke ShopeeFood — Xa Jian</title>
+  <title>Tautan XaJian — XaJian</title>
   <style>
     body { font-family: system-ui, sans-serif; background: #fff; color: #0f172a; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; padding:24px; }
     .card { max-width:440px; width:100%; border:1px solid #e2e8f0; border-radius:16px; padding:28px; }
@@ -739,66 +655,47 @@ export default {
     .meta { font-size:13px; color:#64748b; line-height:1.6; }
     .code { font-family:monospace; background:#f8fafc; border:1px solid #e2e8f0; padding:10px 12px; border-radius:8px; margin:16px 0; font-size:12px; word-break:break-all; }
     .btn { display:inline-block; background:#EE4D2D; color:#fff; text-decoration:none; padding:10px 18px; border-radius:8px; font-weight:600; font-size:14px; }
+    .btn-ghost { display:inline-block; color:#0f172a; text-decoration:none; padding:10px 18px; border-radius:8px; font-weight:600; font-size:14px; border:1px solid #e2e8f0; margin-left:8px; }
   </style>
 </head>
 <body>
   <div class="card">
-    <div class="brand">Xa Jian Affiliate Link Aktif</div>
-    <p class="meta">Cookie atribusi 7 hari (<strong>${escapeHtml(COOKIE_NAME)}</strong>) berhasil ditanam hingga <strong>${escapeHtml(new Date(expiresAt).toLocaleDateString('id-ID'))}</strong>.</p>
-    <div class="code">Merchant: ${escapeHtml(promo.merchant)}<br/>Voucher: ${escapeHtml(promo.shopeeVoucherCode)}<br/>SubID: ${escapeHtml(subId)}</div>
-    <a class="btn" href="/">Kembali ke Xa Jian</a>
+    <div class="brand">XaJian</div>
+    ${
+      destination
+        ? `<p class="meta">Kamu akan membuka tautan ke Shopee untuk <strong>${escapeHtml(promo.merchant)}</strong>. Tautan ini hanya terbuka saat kamu mengklik tombol di bawah — tidak ada pengalihan otomatis. Harga, promo, dan ketersediaan dapat berubah, silakan cek di aplikasi Shopee.</p>
+    <div class="code">Merchant: ${escapeHtml(promo.merchant)}<br/>SubID: ${escapeHtml(subId)}</div>
+    <a class="btn" href="${escapeHtml(destination)}" target="_blank" rel="sponsored noopener noreferrer">Lanjutkan ke Shopee</a>
+    <a class="btn-ghost" href="/">Kembali ke XaJian</a>`
+        : `<p class="meta">Tautan untuk <strong>${escapeHtml(promo.merchant)}</strong> belum tersedia. Admin belum menambahkan tautan Shopee asli untuk link ini.</p>
+    <a class="btn" href="/">Kembali ke XaJian</a>`
+    }
   </div>
 </body>
 </html>`;
 
       return new Response(html, {
         status: 200,
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Set-Cookie': `${COOKIE_NAME}=${cookieValue}; Max-Age=604800; Path=/; SameSite=Lax`,
-        },
-      });
-    }
-
-    if (pathname === '/api/vouchers/check' && request.method === 'POST') {
-      const picked = PUBLIC_VOUCHER_SAMPLES[Math.floor(Math.random() * PUBLIC_VOUCHER_SAMPLES.length)];
-      const notif: RealtimeNotification = {
-        id: `notif-${Date.now()}`,
-        type: 'new_voucher',
-        title: picked.title,
-        message: picked.desc,
-        voucherCode: picked.code,
-        timestamp: new Date().toISOString(),
-        read: false,
-      };
-      state.notifications.unshift(notif);
-      if (state.notifications.length > 25) state.notifications.pop();
-      return jsonResponse({
-        ok: true,
-        notification: notif,
-        notifications: state.notifications.filter((n) => n.type === 'new_voucher'),
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
       });
     }
 
     if (pathname === '/api/notifications/mark-read' && request.method === 'POST') {
       const isAdmin = Boolean(await verifyAdminToken(request.headers.get('authorization'), env));
-      state.notifications = state.notifications.map((n) =>
-        isAdmin || n.type === 'new_voucher' ? { ...n, read: true } : n
-      );
+      state.notifications = state.notifications.map((n) => ({ ...n, read: true }));
       return jsonResponse({
         ok: true,
-        notifications: isAdmin
-          ? state.notifications
-          : state.notifications.filter((n) => n.type === 'new_voucher'),
+        notifications: isAdmin ? state.notifications : [],
       });
     }
 
     if (pathname === '/api/ai/curate-daily-menu' && request.method === 'POST') {
       try {
         const body = (await request.json().catch(() => ({}))) as { city?: string; focus?: string };
-        const prompt = `Kamu adalah kurator kuliner ShopeeFood Affiliate di Indonesia.
-Daftar promo: ${JSON.stringify(state.promos.map((p) => ({ id: p.id, merchant: p.merchant, menuName: p.menuName, mealSlot: p.mealSlot, promoPrice: p.promoPrice, voucherLabel: p.voucherLabel })))}.
+        const prompt = `Kamu adalah kurator kuliner Indonesia.
+Daftar menu rekomendasi: ${JSON.stringify(state.promos.map((p) => ({ id: p.id, merchant: p.merchant, menuName: p.menuName, mealSlot: p.mealSlot, city: p.city })))}.
 Kota fokus: ${body.city || 'Semua Kota'}, Tema: ${body.focus || 'Hemat & Viral'}.
+Aturan: jangan menulis harga, diskon, kode voucher, jumlah terjual, atau klaim promo apa pun — harga & promo hanya bisa dicek di aplikasi Shopee. Jangan menyebut merek ShopeeFood dan jangan memakai kata Affiliate.
 Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlot":"Sarapan","menuId":"...","pitchCopy":"...","bestPostingHourWib":"07.30 WIB"}]}`;
         const { text } = await callGeminiRest(env, prompt, false);
         const jsonMatch = text.match(/\{[\s\S]*\}/);
@@ -880,40 +777,61 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
     if (pathname === '/api/admin/state' && request.method === 'GET') {
       return jsonResponse({
         state: { ...state, ga4MeasurementId: gaId },
-        cookieStatus: readCookieStatus(request),
       });
     }
 
-    if (pathname === '/api/cookie-status' && request.method === 'GET') {
-      return jsonResponse(readCookieStatus(request));
+    // --- Artikel admin: buat/update, publish, unpublish, hapus ---
+    if (pathname === '/api/admin/articles' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const { article, errors } = validateArticleInput(body);
+      if (!article || errors.length > 0) {
+        return jsonResponse({ error: 'Artikel tidak lolos validasi.', errors }, 400);
+      }
+      const saved = saveArticle(article);
+      return jsonResponse({ ok: true, article: saved, articles: state.articles });
+    }
+
+    if (pathname.startsWith('/api/admin/articles/') && pathname.endsWith('/publish') && request.method === 'POST') {
+      const id = pathname.slice('/api/admin/articles/'.length, -'/publish'.length);
+      const existing = state.articles.find((a) => a.id === id);
+      if (!existing) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
+      const body = (await request.json().catch(() => ({}))) as { complianceConfirmed?: boolean };
+      const { errors } = validateArticleInput({ ...existing, status: 'published', complianceConfirmed: body.complianceConfirmed === true });
+      if (errors.length > 0) {
+        return jsonResponse({ error: 'Artikel tidak lolos validasi.', errors }, 400);
+      }
+      existing.status = 'published';
+      existing.updatedAt = new Date().toISOString();
+      return jsonResponse({ ok: true, article: existing, articles: state.articles });
+    }
+
+    if (pathname.startsWith('/api/admin/articles/') && pathname.endsWith('/unpublish') && request.method === 'POST') {
+      const id = pathname.slice('/api/admin/articles/'.length, -'/unpublish'.length);
+      const existing = state.articles.find((a) => a.id === id);
+      if (!existing) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
+      existing.status = 'draft';
+      existing.updatedAt = new Date().toISOString();
+      return jsonResponse({ ok: true, article: existing, articles: state.articles });
+    }
+
+    if (pathname.startsWith('/api/admin/articles/') && request.method === 'DELETE') {
+      const id = pathname.slice('/api/admin/articles/'.length);
+      const idx = state.articles.findIndex((a) => a.id === id);
+      if (idx === -1) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
+      state.articles.splice(idx, 1);
+      return jsonResponse({ ok: true, articles: state.articles });
     }
 
     if (pathname === '/api/notifications/simulate' && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as {
-        type?: 'new_voucher' | 'transaction_success';
-        platform?: AdPlatform;
-      };
-      if (body.type === 'transaction_success') {
-        const randomPromo = state.promos[Math.floor(Math.random() * state.promos.length)];
-        const { clickEvent } = recordAffiliateClick({
-          menuId: randomPromo.id,
-          platform: body.platform || 'tiktok_ads',
-          simulateConversion: true,
-        });
-        return jsonResponse({ ok: true, clickEvent, notifications: state.notifications });
-      }
-      const picked = PUBLIC_VOUCHER_SAMPLES[Math.floor(Math.random() * PUBLIC_VOUCHER_SAMPLES.length)];
-      const notif: RealtimeNotification = {
-        id: `notif-${Date.now()}`,
-        type: 'new_voucher',
-        title: picked.title,
-        message: picked.desc,
-        voucherCode: picked.code,
-        timestamp: new Date().toISOString(),
-        read: false,
-      };
-      state.notifications.unshift(notif);
-      return jsonResponse({ ok: true, notification: notif, notifications: state.notifications });
+      // Hanya mencatat klik anonim untuk pengujian dasbor. Tidak ada simulasi
+      // voucher, transaksi, atau komisi — semua itu data karangan.
+      const body = (await request.json().catch(() => ({}))) as { platform?: AdPlatform };
+      const randomPromo = state.promos[Math.floor(Math.random() * state.promos.length)];
+      const { clickEvent } = recordAnonymousClick({
+        menuId: randomPromo.id,
+        platform: body.platform || 'tiktok_ads',
+      });
+      return jsonResponse({ ok: true, clickEvent, notifications: state.notifications });
     }
 
     if (pathname === '/api/links/optimize' && request.method === 'POST') {
@@ -922,7 +840,14 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
         platform?: Exclude<AdPlatform, 'organic'>;
         campaignTag?: string;
         subId?: string;
+        destinationUrl?: string;
       };
+      if (!isShopeeAffiliateUrl(body.destinationUrl || '')) {
+        return jsonResponse(
+          { error: 'Tautan tujuan harus tautan Shopee asli dari aplikasi Shopee (shopee.co.id / shope.ee).' },
+          400
+        );
+      }
       const platform = body.platform || 'tiktok_ads';
       const promo = state.promos.find((p) => p.id === body.menuId) || state.promos[0];
       const cleanTag = (body.campaignTag || 'promo_harian').toLowerCase().replace(/[^a-z0-9_]+/g, '_');
@@ -932,7 +857,7 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
         id: `lnk-${Date.now()}`,
         slug,
         shortUrl: `/api/r/${slug}?utm_source=${platform}&utm_medium=paid_social&utm_campaign=${encodeURIComponent(cleanTag)}&sub_id=${encodeURIComponent(cleanSub)}`,
-        destinationUrl: promo.affiliateBaseUrl,
+        destinationUrl: (body.destinationUrl as string).trim(),
         merchant: promo.merchant,
         platform,
         campaignTag: cleanTag,
@@ -979,8 +904,6 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
         const lead = state.crmLeads.find((l) => l.id === body.leadId);
         if (lead) {
           lead.crmStatus = 'Tersinkronisasi';
-          lead.cookieActive = true;
-          lead.cookieDaysLeft = 7;
           lead.syncedAt = now;
         }
         return jsonResponse({ ok: true, crmLeads: state.crmLeads });
@@ -1010,7 +933,9 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]`;
 
-      const workerScript = `// src/worker.ts aktif menangani /api/* & cookie atribusi 7 hari di edge Cloudflare
+      const workerScript = `// src/worker.ts aktif menangani /api/* di edge Cloudflare.
+// Tautan hanya dibuka saat pengunjung mengklik secara sukarela; situs ini
+// tidak menanam cookie atribusi dan tidak mengarahkan otomatis.
 export { default } from './src/worker';`;
 
       return jsonResponse({ wranglerToml, workerScript });
@@ -1018,7 +943,7 @@ export { default } from './src/worker';`;
 
     if (pathname === '/api/ai/optimize-bidding' && request.method === 'POST') {
       try {
-        const prompt = `Analisis kampanye ShopeeFood affiliate Indonesia berikut dan kembalikan HANYA JSON array [{"campaignId":"...","campaignName":"...","platform":"...","action":"Naikkan Bid","recommendedBidCpc":240,"recommendedDailyBudget":900000,"expectedConversionLiftPct":15,"rationale":"..."}]: ${JSON.stringify(state.campaigns)}`;
+        const prompt = `Analisis kampanye kuliner Indonesia berikut dan kembalikan HANYA JSON array [{"campaignId":"...","campaignName":"...","platform":"...","action":"Naikkan Bid","recommendedBidCpc":240,"recommendedDailyBudget":900000,"expectedConversionLiftPct":15,"rationale":"..."}]: ${JSON.stringify(state.campaigns)}`;
         const { text } = await callGeminiRest(env, prompt, false);
         const match = text.match(/\[[\s\S]*\]/);
         const recommendations = (match ? JSON.parse(match[0]) : []) as AiBidRecommendation[];
@@ -1037,7 +962,7 @@ export { default } from './src/worker';`;
           promoMenuId?: string;
         };
         const selectedPromo = state.promos.find((p) => p.id === body.promoMenuId) || state.promos[0];
-        const prompt = `Cari tren kuliner Indonesia terkini lalu kembalikan HANYA JSON valid berisi trendSummary, detectedKeywords, article {title,metaDescription,intro,sections:[{heading,body}],ctaText}, ugcVideo {title,durationSec,hook3Sec,voiceoverScript,textOverlays,shots:[{timeRange,visual,audio}],captionAndHashtags} untuk topik "${body.topic || 'Promo ShopeeFood'}", platform "${body.targetPlatform || 'TikTok Ads'}", kota "${body.city || 'Indonesia'}", merchant "${selectedPromo.merchant}".`;
+        const prompt = `Cari tren kuliner Indonesia terkini lalu kembalikan HANYA JSON valid berisi trendSummary, detectedKeywords, article {title,metaDescription,intro,sections:[{heading,body}],ctaText}, ugcVideo {title,durationSec,hook3Sec,voiceoverScript,textOverlays,shots:[{timeRange,visual,audio}],captionAndHashtags} untuk topik "${body.topic || 'Promo Kuliner'}", platform "${body.targetPlatform || 'TikTok Ads'}", kota "${body.city || 'Indonesia'}", merchant "${selectedPromo.merchant}". Aturan: jangan menulis harga, diskon, kode voucher, jumlah terjual, atau klaim promo apa pun; jangan menyebut merek ShopeeFood; jangan memakai kata Affiliate. Tulis ajakan yang jujur, mis. "cek promo hari ini di Shopee".`;
         const { text, candidate } = await callGeminiRest(env, prompt, true);
         const match = text.match(/\{[\s\S]*\}/);
         if (!match) throw new Error('Model tidak mengembalikan JSON valid.');

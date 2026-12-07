@@ -16,14 +16,14 @@ export function XaJianLogo({ className = '' }: { className?: string }) {
             <stop offset="100%" stopColor="#EE4D2D" />
           </linearGradient>
         </defs>
-        {/* Handle like ShopeeFood bag */}
+        {/* Handle tas belanja */}
         <path
           d="M12.5 11V9.5C12.5 6.46243 14.9624 4 18 4C21.0376 4 23.5 6.46243 23.5 9.5V11"
           stroke="#EE4D2D"
           strokeWidth="2.5"
           strokeLinecap="round"
         />
-        {/* Rounded ShopeeFood orange bag body */}
+        {/* Badan tas belanja oranye membulat */}
         <rect x="4" y="9.5" width="28" height="23.5" rx="6.5" fill="url(#xajianBagGrad)" />
         {/* Fork on left */}
         <path
