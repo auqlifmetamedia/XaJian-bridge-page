@@ -3,7 +3,14 @@
 // src/worker.ts (Cloudflare Workers) dan server.ts (dev server Express).
 // Murni TypeScript tanpa dependensi DOM/Node sehingga aman di ketiganya.
 
-export const SHOPEE_AFFILIATE_HOSTS = ['shopee.co.id', 'www.shopee.co.id', 'shope.ee'] as const;
+export const SHOPEE_AFFILIATE_HOSTS = [
+  'shopee.co.id',
+  'www.shopee.co.id',
+  'shope.ee',
+  // Domain resmi tautan berbagi ShopeeFood — semua tautan makanan yang
+  // disalin dari aplikasi Shopee memakai host ini (mis. spf.shopee.co.id/xxx).
+  'spf.shopee.co.id',
+] as const;
 
 // Platform e-commerce lain selain Shopee (Pasal 7.2(e)): tautan ke domain ini
 // tidak boleh ada di konten maupun sebagai tautan artikel.
@@ -99,7 +106,7 @@ export function validateAffiliateUrl(raw: string): { ok: boolean; error?: string
     return {
       ok: false,
       error:
-        'Tautan harus berasal dari Shopee (shopee.co.id atau shope.ee) dan disalin dari aplikasi Shopee. Tautan ke platform lain tidak diizinkan.',
+        'Tautan harus berasal dari Shopee (shopee.co.id, spf.shopee.co.id, atau shope.ee) dan disalin dari aplikasi Shopee. Tautan ke platform lain tidak diizinkan.',
     };
   }
   return { ok: true };
