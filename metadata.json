@@ -1,0 +1,6 @@
+{
+  "name": "Xajian — ShopeeFood Affiliate & Pusat Iklan Kuliner Indonesia",
+  "description": "Platform affiliate ShopeeFood Indonesia dengan pembanding promo real-time, menu rekomendasi harian otomatis, cookie 7 hari, analitik iklan Facebook/Google/TikTok, bidding AI, generator artikel & video UGC, serta sinkronisasi CRM.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,794 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Bell, LogOut, Menu, ShieldCheck, Ticket, TrendingUp, X } from 'lucide-react';
+import { AdminLoginView } from './components/AdminLoginView';
+import { AdsBiddingView } from './components/AdsBiddingView';
+import { AnalyticsReportsView } from './components/AnalyticsReportsView';
+import { ContentStudioView } from './components/ContentStudioView';
+import { CrmIntegrationsView } from './components/CrmIntegrationsView';
+import { NotificationDrawer } from './components/NotificationDrawer';
+import { PromoShowcaseView } from './components/PromoShowcaseView';
+import { XaJianLogo } from './components/XaJianLogo';
+import type {
+  AdPlatform,
+  AiBidRecommendation,
+  AppStatePayload,
+  CookieStatus,
+  OptimizedLink,
+  PromoMenu,
+  RealtimeNotification,
+} from './types';
+import { formatRupiah } from './utils/format';
+import { initGa4, trackGa4Event } from './utils/ga4';
+
+type AdminTab = 'analytics' | 'ads' | 'studio' | 'crm';
+
+const FRONT_NAV_LINKS = [
+  { href: '#beranda', label: 'Beranda' },
+  { href: '#perbandingan-promo', label: 'Promo Spesial' },
+  { href: '#rekomendasi-harian', label: 'Rekomendasi' },
+  { href: '#cara-pesan', label: 'Cara Pesan' },
+];
+
+const ADMIN_NAV_ITEMS: Array<{ id: AdminTab; label: string }> = [
+  { id: 'analytics', label: 'Analitik' },
+  { id: 'ads', label: 'Iklan & AI' },
+  { id: 'studio', label: 'Studio UGC' },
+  { id: 'crm', label: 'CRM & GA4' },
+];
+
+const EMPTY_COOKIE_STATUS: CookieStatus = {
+  active: false,
+  cookieName: 'xajian_aff_ref',
+  affRef: null,
+  sourcePlatform: null,
+  subId: null,
+  setAt: null,
+  expiresAt: null,
+  remainingHours: 0,
+};
+
+export default function App() {
+  const [showAdminArea, setShowAdminArea] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return (
+      params.get('admin') === '1' ||
+      params.get('panel') === 'admin' ||
+      window.location.hash === '#admin'
+    );
+  });
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminEmail, setAdminEmail] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+
+  const [adminTab, setAdminTab] = useState<AdminTab>('analytics');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // Public consumer state
+  const [publicPromos, setPublicPromos] = useState<PromoMenu[]>([]);
+  const [publicNotifications, setPublicNotifications] = useState<RealtimeNotification[]>([]);
+  const [ga4MeasurementId, setGa4MeasurementId] = useState<string>('G-XAJIANID26');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Authenticated admin state
+  const [adminState, setAdminState] = useState<AppStatePayload | null>(null);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [cookieStatus, setCookieStatus] = useState<CookieStatus>(EMPTY_COOKIE_STATUS);
+
+  const [liveToast, setLiveToast] = useState<RealtimeNotification | null>(null);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return window.Notification.permission;
+  });
+
+  const isAdminAuthenticated = Boolean(showAdminArea && adminToken);
+
+  const handleSessionExpired = useCallback(() => {
+    setAdminToken(null);
+    setAdminEmail(null);
+    setAdminState(null);
+    setCookieStatus(EMPTY_COOKIE_STATUS);
+    setSessionNotice('Sesi admin telah berakhir. Silakan masuk kembali.');
+    setShowAdminArea(true);
+  }, []);
+
+  const fetchPublicState = useCallback(async () => {
+    try {
+      const res = await fetch('/api/state');
+      if (!res.ok) throw new Error('Gagal memuat data aplikasi.');
+      const data = (await res.json()) as {
+        promos: PromoMenu[];
+        notifications: RealtimeNotification[];
+        ga4MeasurementId: string;
+      };
+      setPublicPromos(data.promos || []);
+      setPublicNotifications(data.notifications || []);
+      if (data.ga4MeasurementId) {
+        setGa4MeasurementId(data.ga4MeasurementId);
+        initGa4(data.ga4MeasurementId);
+      }
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Gagal terhubung ke server.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const fetchAdminState = useCallback(
+    async (token: string) => {
+      setAdminLoading(true);
+      try {
+        const res = await fetch('/api/admin/state', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.status === 401) {
+          handleSessionExpired();
+          return;
+        }
+        if (!res.ok) throw new Error('Gagal memuat data dasbor admin.');
+        const data = (await res.json()) as {
+          state: AppStatePayload;
+          cookieStatus: CookieStatus;
+        };
+        setAdminState(data.state);
+        setCookieStatus(data.cookieStatus);
+        if (data.state.ga4MeasurementId) {
+          setGa4MeasurementId(data.state.ga4MeasurementId);
+          initGa4(data.state.ga4MeasurementId);
+        }
+      } catch {
+        // Keep current view and allow manual retry
+      } finally {
+        setAdminLoading(false);
+      }
+    },
+    [handleSessionExpired]
+  );
+
+  useEffect(() => {
+    fetchPublicState();
+  }, [fetchPublicState]);
+
+  useEffect(() => {
+    if (showAdminArea && adminToken && !adminState) {
+      fetchAdminState(adminToken);
+    }
+  }, [showAdminArea, adminToken, adminState, fetchAdminState]);
+
+  // Real-time SSE listener for public voucher alerts
+  useEffect(() => {
+    const source = new EventSource('/api/notifications/stream');
+
+    source.addEventListener('notification', (event) => {
+      try {
+        const notif = JSON.parse((event as MessageEvent).data) as RealtimeNotification;
+        if (notif.type === 'new_voucher') {
+          setPublicNotifications((prev) => {
+            if (prev.some((n) => n.id === notif.id)) return prev;
+            return [notif, ...prev].slice(0, 25);
+          });
+        }
+        setAdminState((prev) => {
+          if (!prev) return prev;
+          if (prev.notifications.some((n) => n.id === notif.id)) return prev;
+          return {
+            ...prev,
+            notifications: [notif, ...prev.notifications].slice(0, 25),
+          };
+        });
+
+        if (isAdminAuthenticated || notif.type === 'new_voucher') {
+          setLiveToast(notif);
+          if (
+            typeof window !== 'undefined' &&
+            'Notification' in window &&
+            window.Notification.permission === 'granted'
+          ) {
+            try {
+              new window.Notification(notif.title, { body: notif.message });
+            } catch {
+              // Ignore browser notification restrictions inside iframes
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    });
+
+    return () => {
+      source.close();
+    };
+  }, [isAdminAuthenticated]);
+
+  useEffect(() => {
+    if (!liveToast) return;
+    const timer = setTimeout(() => setLiveToast(null), 5500);
+    return () => clearTimeout(timer);
+  }, [liveToast]);
+
+  const activeNotifications = useMemo(() => {
+    if (isAdminAuthenticated && adminState) {
+      return adminState.notifications;
+    }
+    return publicNotifications;
+  }, [isAdminAuthenticated, adminState, publicNotifications]);
+
+  const unreadCount = useMemo(() => {
+    return activeNotifications.filter((n) => !n.read).length;
+  }, [activeNotifications]);
+
+  const handleAuthenticated = async (token: string, email: string) => {
+    setAdminToken(token);
+    setAdminEmail(email);
+    setSessionNotice(null);
+    setShowAdminArea(true);
+    await fetchAdminState(token);
+  };
+
+  const handleLogout = async () => {
+    if (adminToken) {
+      try {
+        await fetch('/api/admin/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+      } catch {
+        // Proceed with client state clear
+      }
+    }
+    setAdminToken(null);
+    setAdminEmail(null);
+    setAdminState(null);
+    setCookieStatus(EMPTY_COOKIE_STATUS);
+    setSessionNotice('Anda telah keluar dari dasbor admin.');
+    setMobileNavOpen(false);
+    setShowAdminArea(true);
+  };
+
+  const handleOpenAdminLogin = () => {
+    setSessionNotice(null);
+    setShowAdminArea(true);
+    setMobileNavOpen(false);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleTrackClick = async (menuId: string, platform: AdPlatform, subId?: string) => {
+    const res = await fetch('/api/track-click', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ menuId, platform, subId }),
+    });
+    if (res.ok && adminToken) {
+      await fetchAdminState(adminToken);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    const headers: HeadersInit = adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+    const res = await fetch('/api/notifications/mark-read', {
+      method: 'POST',
+      headers,
+    });
+    const data = await res.json();
+    if (res.ok && data.notifications) {
+      if (adminToken) {
+        setAdminState((prev) => (prev ? { ...prev, notifications: data.notifications } : prev));
+      } else {
+        setPublicNotifications(data.notifications);
+      }
+    }
+  };
+
+  const handleSimulateNotification = async (type: 'new_voucher' | 'transaction_success') => {
+    if (isAdminAuthenticated && adminToken) {
+      const res = await fetch('/api/notifications/simulate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ type, platform: 'tiktok_ads' }),
+      });
+      if (res.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      const data = await res.json();
+      if (res.ok && data.notifications) {
+        setAdminState((prev) => (prev ? { ...prev, notifications: data.notifications } : prev));
+        if (type === 'transaction_success') {
+          await fetchAdminState(adminToken);
+        }
+      }
+      return;
+    }
+
+    const res = await fetch('/api/vouchers/check', { method: 'POST' });
+    const data = await res.json();
+    if (res.ok && data.notifications) {
+      setPublicNotifications(data.notifications);
+    }
+  };
+
+  const handleRequestPush = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setPushPermission('unsupported');
+      return;
+    }
+    try {
+      const permission = await window.Notification.requestPermission();
+      setPushPermission(permission);
+      if (permission === 'granted') {
+        new window.Notification('Notifikasi Voucher Xa Jian Aktif', {
+          body: 'Anda akan menerima update voucher diskon ShopeeFood terbaru secara real-time.',
+        });
+      }
+    } catch {
+      setPushPermission('denied');
+    }
+  };
+
+  const handleToggleAutoBid = async (campaignId: string) => {
+    if (!adminToken) {
+      handleSessionExpired();
+      return;
+    }
+    const res = await fetch('/api/campaigns/toggle-bidding', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ campaignId }),
+    });
+    if (res.status === 401) {
+      handleSessionExpired();
+      return;
+    }
+    const data = await res.json();
+    if (res.ok && data.campaigns) {
+      setAdminState((prev) => (prev ? { ...prev, campaigns: data.campaigns } : prev));
+    }
+  };
+
+  const handleApplyBid = async (rec: AiBidRecommendation) => {
+    if (!adminToken) {
+      handleSessionExpired();
+      return;
+    }
+    const res = await fetch('/api/campaigns/apply-bid', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        campaignId: rec.campaignId,
+        recommendedBidCpc: rec.recommendedBidCpc,
+        recommendedDailyBudget: rec.recommendedDailyBudget,
+        rationale: rec.rationale,
+      }),
+    });
+    if (res.status === 401) {
+      handleSessionExpired();
+      return;
+    }
+    const data = await res.json();
+    if (res.ok && data.campaigns) {
+      setAdminState((prev) => (prev ? { ...prev, campaigns: data.campaigns } : prev));
+    }
+  };
+
+  const handleCreateOptimizedLink = async (payload: {
+    menuId: string;
+    platform: Exclude<AdPlatform, 'organic'>;
+    campaignTag: string;
+    subId: string;
+  }): Promise<OptimizedLink> => {
+    if (!adminToken) {
+      handleSessionExpired();
+      throw new Error('Sesi admin tidak valid.');
+    }
+    const res = await fetch('/api/links/optimize', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (res.status === 401) {
+      handleSessionExpired();
+      throw new Error('Sesi admin telah berakhir.');
+    }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal membuat link teroptimasi.');
+    setAdminState((prev) => (prev ? { ...prev, optimizedLinks: data.optimizedLinks } : prev));
+    return data.link;
+  };
+
+  const handleSyncCrm = async (action: 'sync_all' | 'retarget', leadId?: string) => {
+    if (!adminToken) {
+      handleSessionExpired();
+      return;
+    }
+    const res = await fetch('/api/crm/sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ action, leadId }),
+    });
+    if (res.status === 401) {
+      handleSessionExpired();
+      return;
+    }
+    const data = await res.json();
+    if (res.ok && data.crmLeads) {
+      setAdminState((prev) => (prev ? { ...prev, crmLeads: data.crmLeads } : prev));
+    }
+  };
+
+  const handleUpdateGa4Id = async (measurementId: string) => {
+    if (!adminToken) {
+      handleSessionExpired();
+      throw new Error('Sesi admin tidak valid.');
+    }
+    const res = await fetch('/api/analytics/ga4-config', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ measurementId }),
+    });
+    if (res.status === 401) {
+      handleSessionExpired();
+      throw new Error('Sesi admin telah berakhir.');
+    }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal menyimpan Measurement ID.');
+    setGa4MeasurementId(data.ga4MeasurementId);
+    setAdminState((prev) => (prev ? { ...prev, ga4MeasurementId: data.ga4MeasurementId } : prev));
+    initGa4(data.ga4MeasurementId);
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
+      {/* 3-Zone Top Bar Contract */}
+      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8 h-16">
+          {/* Zone 1: Single-line Brand lockup */}
+          <a
+            href="#beranda"
+            onClick={() => {
+              if (showAdminArea) setShowAdminArea(false);
+            }}
+            className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EE4D2D] rounded-lg"
+            aria-label="Beranda Xa Jian"
+          >
+            <XaJianLogo />
+          </a>
+
+          {/* Zone 2: Clean Consumer Nav Links or Authenticated Admin Tabs */}
+          {!showAdminArea ? (
+            <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600" aria-label="Navigasi Utama">
+              {FRONT_NAV_LINKS.map((link) => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => trackGa4Event('navigate_anchor', { target: link.href })}
+                  className="py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 border-transparent hover:text-[#EE4D2D] hover:border-[#EE4D2D]"
+                >
+                  {link.label}
+                </a>
+              ))}
+            </nav>
+          ) : isAdminAuthenticated ? (
+            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600" aria-label="Navigasi Pengelola">
+              <button
+                type="button"
+                onClick={() => setShowAdminArea(false)}
+                className="py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 border-transparent hover:text-slate-900"
+              >
+                Etalase Depan
+              </button>
+              {ADMIN_NAV_ITEMS.map((item) => {
+                const active = adminTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setAdminTab(item.id)}
+                    className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                      active
+                        ? 'border-[#EE4D2D] text-slate-900 font-semibold'
+                        : 'border-transparent hover:text-slate-900 hover:border-slate-300'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={handleLogout}
+                title={adminEmail ? `Keluar (${adminEmail})` : 'Keluar'}
+                className="inline-flex items-center gap-1.5 py-1 text-slate-500 hover:text-red-600 transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Keluar</span>
+              </button>
+            </nav>
+          ) : (
+            <div className="hidden md:flex items-center gap-2 text-xs font-semibold text-slate-500">
+              <ShieldCheck className="h-4 w-4 text-[#EE4D2D]" />
+              <span>Portal Masuk Admin</span>
+            </div>
+          )}
+
+          {/* Zone 3: 1 primary action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#EE4D2D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#D73E1F] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Bell className="h-3.5 w-3.5" />
+              <span>{isAdminAuthenticated ? `Notifikasi (${unreadCount})` : `Voucher (${unreadCount})`}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+              className="md:hidden inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-700"
+              aria-label="Buka navigasi"
+            >
+              {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Nav Collapse */}
+        {mobileNavOpen && (
+          <div className="md:hidden border-t border-slate-200 bg-white px-4 py-3 flex flex-wrap gap-2">
+            {!showAdminArea ? (
+              FRONT_NAV_LINKS.map((link) => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setMobileNavOpen(false)}
+                  className="px-3 py-2 text-xs font-semibold rounded-lg text-slate-700 hover:bg-[#FFF4F1] hover:text-[#EE4D2D] whitespace-nowrap shrink-0"
+                >
+                  {link.label}
+                </a>
+              ))
+            ) : isAdminAuthenticated ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAdminArea(false);
+                    setMobileNavOpen(false);
+                  }}
+                  className="px-3 py-2 text-xs font-semibold rounded-lg text-slate-600 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                >
+                  Etalase Depan
+                </button>
+                {ADMIN_NAV_ITEMS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setAdminTab(item.id);
+                      setMobileNavOpen(false);
+                    }}
+                    className={`px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 ${
+                      adminTab === item.id ? 'bg-[#FFF4F1] text-[#EE4D2D]' : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg text-red-600 hover:bg-red-50 whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Keluar</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAdminArea(false);
+                  setMobileNavOpen(false);
+                }}
+                className="px-3 py-2 text-xs font-semibold rounded-lg text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+              >
+                Kembali ke Halaman Depan
+              </button>
+            )}
+          </div>
+        )}
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+        {showAdminArea && !adminToken ? (
+          <AdminLoginView
+            onAuthenticated={handleAuthenticated}
+            onBackToStorefront={() => {
+              setSessionNotice(null);
+              setShowAdminArea(false);
+            }}
+            sessionNotice={sessionNotice}
+          />
+        ) : showAdminArea && adminToken ? (
+          adminLoading || !adminState ? (
+            <div className="space-y-6">
+              <div className="h-36 rounded-2xl bg-slate-200/70 animate-pulse" />
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div className="h-56 rounded-xl bg-slate-200/70 animate-pulse" />
+                <div className="h-56 rounded-xl bg-slate-200/70 animate-pulse" />
+                <div className="h-56 rounded-xl bg-slate-200/70 animate-pulse" />
+              </div>
+            </div>
+          ) : (
+            <>
+              {adminTab === 'analytics' && (
+                <AnalyticsReportsView
+                  clicks={adminState.clicks}
+                  campaigns={adminState.campaigns}
+                  reports={adminState.reports}
+                  cookieStatus={cookieStatus}
+                  onTestCookiePlant={() => handleTrackClick(adminState.promos[0].id, 'tiktok_ads', 'uji_cookie_7d')}
+                />
+              )}
+
+              {adminTab === 'ads' && (
+                <AdsBiddingView
+                  adminToken={adminToken}
+                  onSessionExpired={handleSessionExpired}
+                  campaigns={adminState.campaigns}
+                  promos={adminState.promos}
+                  optimizedLinks={adminState.optimizedLinks}
+                  onToggleAutoBid={handleToggleAutoBid}
+                  onApplyBid={handleApplyBid}
+                  onCreateOptimizedLink={handleCreateOptimizedLink}
+                />
+              )}
+
+              {adminTab === 'studio' && (
+                <ContentStudioView
+                  adminToken={adminToken}
+                  onSessionExpired={handleSessionExpired}
+                  promos={adminState.promos}
+                />
+              )}
+
+              {adminTab === 'crm' && (
+                <CrmIntegrationsView
+                  adminToken={adminToken}
+                  onSessionExpired={handleSessionExpired}
+                  crmLeads={adminState.crmLeads}
+                  ga4MeasurementId={ga4MeasurementId}
+                  onSyncCrm={handleSyncCrm}
+                  onUpdateGa4Id={handleUpdateGa4Id}
+                  pushPermission={pushPermission}
+                  onRequestPush={handleRequestPush}
+                  onSimulatePush={() => handleSimulateNotification('new_voucher')}
+                />
+              )}
+            </>
+          )
+        ) : loading ? (
+          <div className="space-y-6">
+            <div className="h-72 rounded-2xl bg-slate-200/70 animate-pulse" />
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="h-64 rounded-xl bg-slate-200/70 animate-pulse" />
+              <div className="h-64 rounded-xl bg-slate-200/70 animate-pulse" />
+              <div className="h-64 rounded-xl bg-slate-200/70 animate-pulse" />
+            </div>
+          </div>
+        ) : loadError || publicPromos.length === 0 ? (
+          <div className="rounded-xl border border-red-200 bg-white p-8 text-center space-y-3">
+            <p className="text-sm font-semibold text-red-700">{loadError || 'Data tidak tersedia.'}</p>
+            <button
+              type="button"
+              onClick={fetchPublicState}
+              className="rounded-lg bg-[#EE4D2D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#D73E1F]"
+            >
+              Muat Ulang Data
+            </button>
+          </div>
+        ) : (
+          <PromoShowcaseView promos={publicPromos} onTrackClick={handleTrackClick} />
+        )}
+      </main>
+
+      {/* Lightweight Non-Intrusive Real-Time Toast */}
+      {liveToast && (
+        <div className="fixed bottom-4 right-4 z-50 w-full max-w-sm rounded-xl border border-slate-200 bg-white p-4 shadow-lg">
+          <div className="flex items-start gap-3">
+            <div
+              className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                liveToast.type === 'new_voucher' ? 'bg-[#FFF4F1] text-[#EE4D2D]' : 'bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              {liveToast.type === 'new_voucher' ? <Ticket className="h-4 w-4" /> : <TrendingUp className="h-4 w-4" />}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-900 truncate">{liveToast.title}</p>
+                <button
+                  type="button"
+                  onClick={() => setLiveToast(null)}
+                  className="text-slate-400 hover:text-slate-700"
+                  aria-label="Tutup notifikasi"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <p className="mt-1 text-xs text-slate-600 line-clamp-2">{liveToast.message}</p>
+              {isAdminAuthenticated && typeof liveToast.amount === 'number' && (
+                <p className="mt-1 text-xs font-mono font-bold text-emerald-700 tabular-nums">
+                  Komisi +{formatRupiah(liveToast.amount)}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Notification Slide-Over Drawer */}
+      <NotificationDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        notifications={activeNotifications}
+        onMarkAllRead={handleMarkAllRead}
+        onSimulate={handleSimulateNotification}
+        pushPermission={pushPermission}
+        onRequestPush={handleRequestPush}
+        isAdminMode={isAdminAuthenticated}
+      />
+
+      {/* Clean Consumer Footer */}
+      <footer className="border-t border-slate-200 bg-white mt-12">
+        <div className="mx-auto flex max-w-7xl flex-col sm:flex-row items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 py-6 text-xs text-slate-500">
+          <div>© {new Date().getFullYear()} Xa Jian Indonesia · Kuliner Pilihan &amp; Promo ShopeeFood Harian</div>
+          <div className="flex flex-wrap items-center gap-5">
+            {FRONT_NAV_LINKS.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                onClick={() => {
+                  if (showAdminArea) setShowAdminArea(false);
+                }}
+                className="hover:text-slate-900"
+              >
+                {link.label}
+              </a>
+            ))}
+            <button
+              type="button"
+              onClick={handleOpenAdminLogin}
+              className="text-slate-500 hover:text-[#EE4D2D] font-medium transition-colors"
+            >
+              {isAdminAuthenticated ? 'Dasbor Admin' : 'Login Admin'}
+            </button>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
