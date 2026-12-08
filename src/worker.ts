@@ -1,4 +1,5 @@
 import { DEFAULT_GA4_MEASUREMENT_ID, INITIAL_PUBLIC_PROMOS } from './data/catalog.ts';
+import { SEINDONESIA_B1G1_JPG_BASE64 } from './data/articleImages.ts';
 import type {
   AdCampaign,
   AdPlatform,
@@ -513,10 +514,19 @@ function validateArticleInput(body: unknown): { article: ArticleInput | null; er
     merchant: typeof raw.merchant === 'string' ? raw.merchant.slice(0, 120) : '',
     // Sub-ID hanya label pencocokan laporan — tidak mengubah tautan.
     subId: cleanSubId(typeof raw.subId === 'string' ? raw.subId : ''),
+    // Gambar sampul opsional. Hanya path relatif situs (mis. "/images/...").
+    // undefined (tidak dikirim) = jangan ubah gambar yang sudah ada saat edit.
+    imageUrl:
+      typeof raw.imageUrl === 'string' && raw.imageUrl.trim()
+        ? raw.imageUrl.trim().slice(0, 200)
+        : undefined,
     status: raw.status === 'published' ? 'published' : 'draft',
     complianceConfirmed: raw.complianceConfirmed === true,
   };
   const errors = validateArticleContent(article);
+  if (article.imageUrl !== undefined && !article.imageUrl.startsWith('/')) {
+    errors.push('URL gambar harus berupa path situs, mis. "/images/seindonesia-b1g1.jpg".');
+  }
   if (article.status === 'published' && !article.complianceConfirmed) {
     errors.push('Checklist kepatuhan harus dicentang semua sebelum publish.');
   }
@@ -534,6 +544,9 @@ function saveArticle(input: ArticleInput): PublishedArticle {
       existing.affiliateUrl = input.affiliateUrl;
       existing.merchant = input.merchant;
       existing.subId = input.subId || '';
+      // imageUrl undefined = form edit tidak mengirim gambar -> pertahankan
+      // gambar yang sudah ada, jangan dihapus.
+      if (input.imageUrl !== undefined) existing.imageUrl = input.imageUrl;
       existing.status = input.status;
       existing.updatedAt = now;
       return existing;
@@ -547,6 +560,7 @@ function saveArticle(input: ArticleInput): PublishedArticle {
     affiliateUrl: input.affiliateUrl,
     merchant: input.merchant,
     subId: input.subId || '',
+    imageUrl: input.imageUrl || '',
     status: input.status,
     clicks: 0,
     createdAt: now,
@@ -658,6 +672,20 @@ export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
     const { pathname } = url;
+
+    // Gambar sampul artikel (disematkan base64 di src/data/articleImages.ts).
+    // Disajikan langsung Worker sebelum ASSETS, karena file ini bukan aset
+    // statis di dist/. Satu gambar saat ini: promo SeIndonesia B1G1.
+    if (pathname === '/images/seindonesia-b1g1.jpg' && request.method === 'GET') {
+      const bytes = Uint8Array.from(atob(SEINDONESIA_B1G1_JPG_BASE64), (c) => c.charCodeAt(0));
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/jpeg',
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    }
 
     if (!pathname.startsWith('/api/')) {
       if (env.ASSETS) {

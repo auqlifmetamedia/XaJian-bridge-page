@@ -64,6 +64,7 @@ export function ContentStudioView({
   const [artAffiliateUrl, setArtAffiliateUrl] = useState('');
   const [artMerchant, setArtMerchant] = useState('');
   const [artSubId, setArtSubId] = useState('');
+  const [artImageUrl, setArtImageUrl] = useState('');
   const [checklist, setChecklist] = useState<Record<string, boolean>>(EMPTY_CHECKLIST);
   const [publishErrors, setPublishErrors] = useState<string[]>([]);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
@@ -153,6 +154,7 @@ export function ContentStudioView({
     setArtAffiliateUrl('');
     setArtMerchant('');
     setArtSubId('');
+    setArtImageUrl('');
     setChecklist(EMPTY_CHECKLIST);
     setPublishErrors([]);
   };
@@ -169,6 +171,9 @@ export function ContentStudioView({
       merchant: artMerchant.trim(),
       // Sub-ID hanya label pencocokan laporan — tautan di atas tidak diubah.
       subId: artSubId.trim(),
+      // Gambar sampul (opsional, path situs mis. "/images/seindonesia-b1g1.jpg").
+      // Dikosongkan = pertahankan gambar yang sudah ada saat edit.
+      imageUrl: artImageUrl.trim() || undefined,
       status,
       complianceConfirmed: checklistComplete,
     };
@@ -210,6 +215,7 @@ export function ContentStudioView({
     setArtAffiliateUrl(article.affiliateUrl);
     setArtMerchant(article.merchant);
     setArtSubId(article.subId || '');
+    setArtImageUrl(article.imageUrl || '');
     setChecklist(EMPTY_CHECKLIST);
     setPublishErrors([]);
     setPublishNotice('Mengedit artikel. Centang ulang checklist kepatuhan sebelum publish kembali.');
@@ -567,6 +573,28 @@ export function ContentStudioView({
                 <span className={urlCheck.ok ? 'font-medium text-emerald-700' : 'font-medium text-red-600'}>
                   {urlCheck.ok ? 'Tautan Shopee valid.' : urlCheck.error}
                 </span>
+              )}
+            </label>
+
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">URL gambar sampul (opsional)</span>
+              <input
+                type="text"
+                value={artImageUrl}
+                onChange={(e) => setArtImageUrl(e.target.value)}
+                placeholder="/images/seindonesia-b1g1.jpg"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
+              />
+              <span className="font-medium text-slate-500">
+                Path gambar di situs ini (diawali "/"). Dikosongkan saat edit berarti gambar
+                yang sudah ada dipertahankan.
+              </span>
+              {artImageUrl.trim().startsWith('/') && (
+                <img
+                  src={artImageUrl.trim()}
+                  alt="Pratinjau gambar sampul"
+                  className="mt-2 aspect-[16/10] w-full rounded-lg border border-slate-200 object-cover"
+                />
               )}
             </label>
 

@@ -40,6 +40,8 @@ export interface PublishedArticle {
   affiliateUrl: string;
   merchant: string;
   subId?: string;
+  /** URL gambar sampul artikel (opsional). Hanya path relatif situs, mis. "/images/seindonesia-b1g1.jpg". */
+  imageUrl?: string;
   status: ArticleStatus;
   clicks: number;
   createdAt: string;
@@ -54,6 +56,8 @@ export interface ArticleInput {
   affiliateUrl: string;
   merchant: string;
   subId?: string;
+  /** Kosong/undefined = jangan ubah gambar yang sudah ada (saat edit). */
+  imageUrl?: string;
   status: ArticleStatus;
   complianceConfirmed: boolean;
 }

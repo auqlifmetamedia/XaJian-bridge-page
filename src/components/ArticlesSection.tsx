@@ -58,8 +58,17 @@ export function ArticlesSection({ articles }: ArticlesSectionProps) {
           {articles.map((article) => (
             <article
               key={article.id}
-              className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 space-y-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#EE4D2D]/50 hover:shadow-md"
+              className="flex flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white transition-all duration-200 hover:-translate-y-0.5 hover:border-[#EE4D2D]/50 hover:shadow-md"
             >
+              {article.imageUrl && (
+                <img
+                  src={article.imageUrl}
+                  alt={article.title}
+                  loading="lazy"
+                  className="aspect-[16/10] w-full object-cover"
+                />
+              )}
+              <div className="flex flex-1 flex-col justify-between space-y-4 p-5">
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-xs text-slate-500">
                   <FileText className="h-3.5 w-3.5 text-[#EE4D2D]" />
@@ -79,6 +88,7 @@ export function ArticlesSection({ articles }: ArticlesSectionProps) {
               >
                 <span>Baca Artikel</span>
               </button>
+              </div>
             </article>
           ))}
         </div>
@@ -111,6 +121,14 @@ export function ArticlesSection({ articles }: ArticlesSectionProps) {
                 <X className="h-5 w-5" />
               </button>
             </div>
+
+            {activeArticle.imageUrl && (
+              <img
+                src={activeArticle.imageUrl}
+                alt={activeArticle.title}
+                className="aspect-[16/10] w-full object-cover"
+              />
+            )}
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
               {activeArticle.excerpt && (

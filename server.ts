@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { INITIAL_PUBLIC_PROMOS } from './src/data/catalog.ts';
+import { SEINDONESIA_B1G1_JPG_BASE64 } from './src/data/articleImages.ts';
 import type {
   AdCampaign,
   AdPlatform,
@@ -506,10 +507,19 @@ function validateArticleInput(body: unknown): { article: ArticleInput | null; er
     merchant: typeof raw.merchant === 'string' ? raw.merchant.slice(0, 120) : '',
     // Sub-ID hanya label pencocokan laporan — tidak mengubah tautan.
     subId: cleanSubId(typeof raw.subId === 'string' ? raw.subId : ''),
+    // Gambar sampul opsional, hanya path relatif situs. undefined = jangan
+    // ubah gambar yang sudah ada saat edit.
+    imageUrl:
+      typeof raw.imageUrl === 'string' && raw.imageUrl.trim()
+        ? raw.imageUrl.trim().slice(0, 200)
+        : undefined,
     status: raw.status === 'published' ? 'published' : 'draft',
     complianceConfirmed: raw.complianceConfirmed === true,
   };
   const errors = validateArticleContent(article);
+  if (article.imageUrl !== undefined && !article.imageUrl.startsWith('/')) {
+    errors.push('URL gambar harus berupa path situs, mis. "/images/seindonesia-b1g1.jpg".');
+  }
   if (article.status === 'published' && !article.complianceConfirmed) {
     errors.push('Checklist kepatuhan harus dicentang semua sebelum publish.');
   }
@@ -527,6 +537,7 @@ function saveArticle(input: ArticleInput): PublishedArticle {
       existing.affiliateUrl = input.affiliateUrl;
       existing.merchant = input.merchant;
       existing.subId = input.subId || '';
+      if (input.imageUrl !== undefined) existing.imageUrl = input.imageUrl;
       existing.status = input.status;
       existing.updatedAt = now;
       return existing;
@@ -540,6 +551,7 @@ function saveArticle(input: ArticleInput): PublishedArticle {
     affiliateUrl: input.affiliateUrl,
     merchant: input.merchant,
     subId: input.subId || '',
+    imageUrl: input.imageUrl || '',
     status: input.status,
     clicks: 0,
     createdAt: now,
@@ -558,6 +570,13 @@ function publicArticles(): PublishedArticle[] {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  // Gambar sampul artikel (cermin rute Worker di src/worker.ts).
+  app.get('/images/seindonesia-b1g1.jpg', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(Buffer.from(SEINDONESIA_B1G1_JPG_BASE64, 'base64'));
+  });
 
   // SSE endpoint for real-time notifications
   app.get('/api/notifications/stream', (req: Request, res: Response) => {
