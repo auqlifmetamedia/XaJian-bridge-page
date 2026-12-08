@@ -13,9 +13,19 @@ import type {
   PromoMenu,
   PublishedArticle,
   RealtimeNotification,
+  Recommendation,
+  RecommendationCategory,
+  RecommendationInput,
   ReportPeriod,
 } from './types.ts';
-import { isShopeeAffiliateUrl, validateArticleContent, cleanSubId } from './utils/affiliateLink.ts';
+import {
+  FORBIDDEN_TEXT_PATTERNS,
+  findUrlsInText,
+  isShopeeAffiliateUrl,
+  validateAffiliateUrl,
+  validateArticleContent,
+  cleanSubId,
+} from './utils/affiliateLink.ts';
 import { articleUrl, slugify } from './utils/slug.ts';
 import {
   countWebsiteClick,
@@ -413,6 +423,7 @@ const initialCrmLeads: CrmLead[] = [
 const state: AppStatePayload = {
   promos: INITIAL_PUBLIC_PROMOS,
   articles: [],
+  recommendations: [],
   clicks: initialClicks,
   campaigns: initialCampaigns,
   optimizedLinks: initialOptimizedLinks,
@@ -610,6 +621,114 @@ function publicArticles(): PublishedArticle[] {
     .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
 }
 
+const RECOMMENDATION_CATEGORIES: RecommendationCategory[] = [
+  'Makanan Berat',
+  'Kopi & Minuman',
+  'Camilan Viral',
+  'Hemat Tanggal Tua',
+];
+
+const MEAL_SLOTS = ['Sarapan', 'Makan Siang', 'Ngopi Sore', 'Makan Malam'] as const;
+
+/** Validasi + normalisasi input rekomendasi; dipakai semua endpoint admin rekomendasi. */
+function validateRecommendationInput(body: unknown): {
+  recommendation: RecommendationInput | null;
+  errors: string[];
+} {
+  const raw = (body || {}) as Partial<RecommendationInput>;
+  const category = RECOMMENDATION_CATEGORIES.includes(raw.category as RecommendationCategory)
+    ? (raw.category as RecommendationCategory)
+    : 'Makanan Berat';
+  const mealSlot =
+    typeof raw.mealSlot === 'string' && (MEAL_SLOTS as readonly string[]).includes(raw.mealSlot)
+      ? raw.mealSlot
+      : undefined;
+  const recommendation: RecommendationInput = {
+    id: typeof raw.id === 'string' ? raw.id.trim() : undefined,
+    merchant: typeof raw.merchant === 'string' ? raw.merchant.trim().slice(0, 120) : '',
+    branch: typeof raw.branch === 'string' ? raw.branch.trim().slice(0, 80) : undefined,
+    menuName: typeof raw.menuName === 'string' ? raw.menuName.trim().slice(0, 160) : '',
+    info: typeof raw.info === 'string' ? raw.info.trim().slice(0, 200) : undefined,
+    category,
+    city: typeof raw.city === 'string' ? raw.city.trim().slice(0, 80) : '',
+    mealSlot,
+    affiliateUrl: typeof raw.affiliateUrl === 'string' ? raw.affiliateUrl.trim() : '',
+    subId: cleanSubId(typeof raw.subId === 'string' ? raw.subId : ''),
+    imageUrl:
+      typeof raw.imageUrl === 'string' && raw.imageUrl.trim()
+        ? raw.imageUrl.trim().slice(0, 200)
+        : undefined,
+    status: raw.status === 'published' ? 'published' : 'draft',
+    complianceConfirmed: raw.complianceConfirmed === true,
+  };
+  const errors: string[] = [];
+  if (recommendation.merchant.length < 2) errors.push('Nama merchant minimal 2 karakter.');
+  if (recommendation.menuName.length < 3) errors.push('Nama menu/promo minimal 3 karakter.');
+  if (recommendation.city.length < 2) errors.push('Kota referensi wajib diisi (mis. Jakarta Selatan).');
+  // Larangan merek + tautan e-commerce lain (S&K Pasal 2.7 & 7.2(e)) berlaku
+  // juga untuk teks rekomendasi — bukan hanya artikel.
+  for (const text of [recommendation.merchant, recommendation.menuName, recommendation.info || '']) {
+    for (const { pattern, label } of FORBIDDEN_TEXT_PATTERNS) {
+      if (pattern.test(text)) errors.push(`Teks rekomendasi tidak boleh mengandung ${label} (S&K Pasal 2.7).`);
+    }
+  }
+  for (const foundUrl of findUrlsInText(recommendation.info || '')) {
+    if (!isShopeeAffiliateUrl(foundUrl)) {
+      errors.push('Info rekomendasi hanya boleh menaut ke Shopee, bukan platform lain (Pasal 7.2(e)).');
+    }
+  }
+  const urlCheck = validateAffiliateUrl(recommendation.affiliateUrl);
+  if (!urlCheck.ok && urlCheck.error) errors.push(urlCheck.error);
+  if (recommendation.imageUrl !== undefined && !recommendation.imageUrl.startsWith('/')) {
+    errors.push('URL gambar harus berupa path situs, mis. "/images/nama-gambar.jpg".');
+  }
+  if (recommendation.status === 'published' && !recommendation.complianceConfirmed) {
+    errors.push('Checklist kepatuhan harus dicentang semua sebelum publish.');
+  }
+  return { recommendation, errors };
+}
+
+function saveRecommendation(input: RecommendationInput): Recommendation {
+  const now = new Date().toISOString();
+  if (input.id) {
+    const existing = state.recommendations.find((r) => r.id === input.id);
+    if (existing) {
+      existing.merchant = input.merchant;
+      existing.branch = input.branch || '';
+      existing.menuName = input.menuName;
+      existing.info = input.info || '';
+      existing.category = input.category || 'Makanan Berat';
+      existing.city = input.city;
+      existing.mealSlot = input.mealSlot;
+      existing.affiliateUrl = input.affiliateUrl;
+      existing.subId = input.subId || '';
+      if (input.imageUrl !== undefined) existing.imageUrl = input.imageUrl;
+      existing.status = input.status;
+      existing.updatedAt = now;
+      return existing;
+    }
+  }
+  const created: Recommendation = {
+    id: `rec-${Date.now().toString(36)}`,
+    merchant: input.merchant,
+    branch: input.branch || '',
+    menuName: input.menuName,
+    info: input.info || '',
+    category: input.category || 'Makanan Berat',
+    city: input.city,
+    mealSlot: input.mealSlot,
+    affiliateUrl: input.affiliateUrl,
+    subId: input.subId || '',
+    imageUrl: input.imageUrl || '',
+    status: input.status,
+    clicks: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  state.recommendations.unshift(created);
+  return created;
+}
+
 // --- Persistensi artikel di Cloudflare KV ---
 // Masalah yang diperbaiki (8 Des 2026): artikel hanya tersimpan di variabel
 // `state` in-memory. Setiap POP Cloudflare menjalankan isolate Worker
@@ -664,6 +783,95 @@ async function persistArticlesToKV(env: WorkerEnv): Promise<boolean> {
   if (!env.XAJIAN_KV) return false;
   try {
     await env.XAJIAN_KV.put(ARTICLES_KV_KEY, JSON.stringify(state.articles));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// --- Persistensi rekomendasi di KV (pola yang sama dengan artikel) ---
+// Key "recommendations" berisi JSON array Recommendation[].
+const RECOMMENDATIONS_KV_KEY = 'recommendations';
+
+function isValidRecommendationArray(value: unknown): value is Recommendation[] {
+  if (!Array.isArray(value)) return false;
+  return value.every(
+    (r) =>
+      r &&
+      typeof r === 'object' &&
+      typeof (r as Recommendation).id === 'string' &&
+      typeof (r as Recommendation).merchant === 'string' &&
+      typeof (r as Recommendation).menuName === 'string' &&
+      typeof (r as Recommendation).affiliateUrl === 'string'
+  );
+}
+
+async function loadRecommendationsFromKV(env: WorkerEnv): Promise<void> {
+  if (!env.XAJIAN_KV) return;
+  try {
+    const stored = await env.XAJIAN_KV.get(RECOMMENDATIONS_KV_KEY, 'json');
+    if (isValidRecommendationArray(stored)) {
+      state.recommendations = stored;
+    } else if (stored === null) {
+      state.recommendations = [];
+    }
+  } catch {
+    // KV gagal dibaca: pakai cache in-memory isolate ini.
+  }
+}
+
+async function persistRecommendationsToKV(env: WorkerEnv): Promise<boolean> {
+  if (!env.XAJIAN_KV) return false;
+  try {
+    await env.XAJIAN_KV.put(RECOMMENDATIONS_KV_KEY, JSON.stringify(state.recommendations));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function publicRecommendations(): Recommendation[] {
+  return [...state.recommendations]
+    .filter((r) => r.status === 'published')
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+}
+
+// --- Persistensi tautan promo showcase di KV ---
+// Katalog promo (INITIAL_PUBLIC_PROMOS) awalnya tanpa tautan. Saat admin
+// menempelkan tautan asli ke satu item, seluruh katalog disimpan di KV key
+// "promos" supaya tautan tampil di semua POP dan tidak hilang saat redeploy.
+// KV kosong = pakai katalog awal (tanpa tautan).
+const PROMOS_KV_KEY = 'promos';
+
+function isValidPromoArray(value: unknown): value is PromoMenu[] {
+  if (!Array.isArray(value)) return false;
+  return value.every(
+    (p) =>
+      p &&
+      typeof p === 'object' &&
+      typeof (p as PromoMenu).id === 'string' &&
+      typeof (p as PromoMenu).merchant === 'string' &&
+      typeof (p as PromoMenu).menuName === 'string'
+  );
+}
+
+async function loadPromosFromKV(env: WorkerEnv): Promise<void> {
+  if (!env.XAJIAN_KV) return;
+  try {
+    const stored = await env.XAJIAN_KV.get(PROMOS_KV_KEY, 'json');
+    if (isValidPromoArray(stored)) {
+      state.promos = stored;
+    }
+    // null / bentuk tidak dikenal: biarkan katalog awal apa adanya.
+  } catch {
+    // KV gagal dibaca: pakai katalog in-memory isolate ini.
+  }
+}
+
+async function persistPromosToKV(env: WorkerEnv): Promise<boolean> {
+  if (!env.XAJIAN_KV) return false;
+  try {
+    await env.XAJIAN_KV.put(PROMOS_KV_KEY, JSON.stringify(state.promos));
     return true;
   } catch {
     return false;
@@ -758,6 +966,7 @@ export default {
 
     // Public endpoints
     if (pathname === '/api/state' && request.method === 'GET') {
+      await loadPromosFromKV(env);
       return jsonResponse({
         promos: state.promos,
         notifications: state.notifications,
@@ -807,6 +1016,27 @@ export default {
       // Klik artikel juga masuk hitungan "Klik website" per (tanggal, Sub-ID).
       countWebsiteClick(shopeeState, article.subId || '');
       return jsonResponse({ ok: true, clicks: article.clicks });
+    }
+
+    // Rekomendasi & promo terbaru publik (hanya yang berstatus published).
+    // Berbeda dari artikel: kartu ringkas + tombol "Cek Promo" langsung ke
+    // tautan Shopee asli. Cabang terdekat ditangani aplikasi Shopee saat
+    // tautan dibuka — bukan situs ini.
+    if (pathname === '/api/recommendations' && request.method === 'GET') {
+      await loadRecommendationsFromKV(env);
+      return jsonResponse({ recommendations: publicRecommendations() });
+    }
+
+    // Hitungan klik anonim pada tombol "Cek Promo" rekomendasi.
+    if (pathname.startsWith('/api/recommendations/') && pathname.endsWith('/click') && request.method === 'POST') {
+      await loadRecommendationsFromKV(env);
+      const id = pathname.slice('/api/recommendations/'.length, -'/click'.length);
+      const rec = state.recommendations.find((r) => r.id === id);
+      if (!rec) return jsonResponse({ error: 'Rekomendasi tidak ditemukan.' }, 404);
+      rec.clicks += 1;
+      await persistRecommendationsToKV(env);
+      countWebsiteClick(shopeeState, rec.subId || '');
+      return jsonResponse({ ok: true, clicks: rec.clicks });
     }
 
     if (pathname === '/api/track-click' && request.method === 'POST') {
@@ -983,6 +1213,8 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
 
     if (pathname === '/api/admin/state' && request.method === 'GET') {
       await loadArticlesFromKV(env);
+      await loadRecommendationsFromKV(env);
+      await loadPromosFromKV(env);
       return jsonResponse({
         state: { ...state, ga4MeasurementId: gaId },
       });
@@ -994,10 +1226,15 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
     // memastikan artikel benar-benar tersimpan, bukan hanya di memori.
     if (pathname === '/api/admin/kv-status' && request.method === 'GET') {
       await loadArticlesFromKV(env);
+      await loadRecommendationsFromKV(env);
+      await loadPromosFromKV(env);
       return jsonResponse({
         kvConfigured: Boolean(env.XAJIAN_KV),
         articlesInKV: state.articles.length,
         publishedInKV: publicArticles().length,
+        recommendationsInKV: state.recommendations.length,
+        publishedRecommendationsInKV: publicRecommendations().length,
+        promosInKV: state.promos.length,
       });
     }
 
@@ -1051,6 +1288,78 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       state.articles.splice(idx, 1);
       const kvPersisted = await persistArticlesToKV(env);
       return jsonResponse({ ok: true, articles: state.articles, kvPersisted });
+    }
+
+    // --- Rekomendasi admin: buat/update, publish, unpublish, hapus ---
+    // Pola yang sama dengan artikel: muat dari KV dulu, tulis kembali ke KV.
+    if (pathname === '/api/admin/recommendations' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const { recommendation, errors } = validateRecommendationInput(body);
+      if (!recommendation || errors.length > 0) {
+        return jsonResponse({ error: 'Rekomendasi tidak lolos validasi.', errors }, 400);
+      }
+      await loadRecommendationsFromKV(env);
+      const saved = saveRecommendation(recommendation);
+      const kvPersisted = await persistRecommendationsToKV(env);
+      return jsonResponse({ ok: true, recommendation: saved, recommendations: state.recommendations, kvPersisted });
+    }
+
+    if (pathname.startsWith('/api/admin/recommendations/') && pathname.endsWith('/publish') && request.method === 'POST') {
+      const id = pathname.slice('/api/admin/recommendations/'.length, -'/publish'.length);
+      await loadRecommendationsFromKV(env);
+      const existing = state.recommendations.find((r) => r.id === id);
+      if (!existing) return jsonResponse({ error: 'Rekomendasi tidak ditemukan.' }, 404);
+      const body = (await request.json().catch(() => ({}))) as { complianceConfirmed?: boolean };
+      const { errors } = validateRecommendationInput({ ...existing, status: 'published', complianceConfirmed: body.complianceConfirmed === true });
+      if (errors.length > 0) {
+        return jsonResponse({ error: 'Rekomendasi tidak lolos validasi.', errors }, 400);
+      }
+      existing.status = 'published';
+      existing.updatedAt = new Date().toISOString();
+      const kvPersisted = await persistRecommendationsToKV(env);
+      return jsonResponse({ ok: true, recommendation: existing, recommendations: state.recommendations, kvPersisted });
+    }
+
+    if (pathname.startsWith('/api/admin/recommendations/') && pathname.endsWith('/unpublish') && request.method === 'POST') {
+      const id = pathname.slice('/api/admin/recommendations/'.length, -'/unpublish'.length);
+      await loadRecommendationsFromKV(env);
+      const existing = state.recommendations.find((r) => r.id === id);
+      if (!existing) return jsonResponse({ error: 'Rekomendasi tidak ditemukan.' }, 404);
+      existing.status = 'draft';
+      existing.updatedAt = new Date().toISOString();
+      const kvPersisted = await persistRecommendationsToKV(env);
+      return jsonResponse({ ok: true, recommendation: existing, recommendations: state.recommendations, kvPersisted });
+    }
+
+    if (pathname.startsWith('/api/admin/recommendations/') && request.method === 'DELETE') {
+      const id = pathname.slice('/api/admin/recommendations/'.length);
+      await loadRecommendationsFromKV(env);
+      const idx = state.recommendations.findIndex((r) => r.id === id);
+      if (idx === -1) return jsonResponse({ error: 'Rekomendasi tidak ditemukan.' }, 404);
+      state.recommendations.splice(idx, 1);
+      const kvPersisted = await persistRecommendationsToKV(env);
+      return jsonResponse({ ok: true, recommendations: state.recommendations, kvPersisted });
+    }
+
+    // --- Tautan asli untuk kartu promo showcase ---
+    // Semua tampilan postingan XaJian memakai tautan Shopee asli. Katalog
+    // promo showcase awalnya tanpa tautan (data contoh); endpoint ini
+    // menempelkan tautan asli ke satu item katalog, tersimpan di KV.
+    if (pathname.startsWith('/api/admin/promos/') && pathname.endsWith('/link') && request.method === 'POST') {
+      const id = pathname.slice('/api/admin/promos/'.length, -'/link'.length);
+      await loadPromosFromKV(env);
+      const promo = state.promos.find((p) => p.id === id);
+      if (!promo) return jsonResponse({ error: 'Promo tidak ditemukan.' }, 404);
+      const body = (await request.json().catch(() => ({}))) as { affiliateUrl?: string; subId?: string };
+      const affiliateUrl = typeof body.affiliateUrl === 'string' ? body.affiliateUrl.trim() : '';
+      const urlCheck = validateAffiliateUrl(affiliateUrl);
+      if (!urlCheck.ok) {
+        return jsonResponse({ error: 'Tautan tidak lolos validasi.', errors: [urlCheck.error || 'Tautan Shopee tidak valid.'] }, 400);
+      }
+      promo.affiliateUrl = affiliateUrl;
+      promo.subIdDefault = cleanSubId(typeof body.subId === 'string' ? body.subId : promo.subIdDefault);
+      const kvPersisted = await persistPromosToKV(env);
+      return jsonResponse({ ok: true, promo, promos: state.promos, kvPersisted });
     }
 
     // --- Laporan Shopee (admin only; data penghasilan TIDAK tampil di publik) ---

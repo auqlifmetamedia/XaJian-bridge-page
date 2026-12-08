@@ -147,21 +147,27 @@ export function PromoShowcaseView({ promos, onTrackClick }: PromoShowcaseViewPro
   };
 
   /**
-   * Tidak ada tautan keluar di kartu rekomendasi sampai admin memasang tautan
-   * asli dari aplikasi Shopee. Klik hanya dicatat anonim dan menampilkan
-   * pemberitahuan jujur — tidak mengarah ke mana pun.
+   * Tombol "Cek Promo": kalau admin sudah memasang tautan Shopee asli untuk
+   * menu ini, tautan dibuka di tab baru (aplikasi Shopee menampilkan cabang
+   * terdekat dari lokasi pengunjung). Kalau belum ada tautan, klik hanya
+   * dicatat anonim dan menampilkan pemberitahuan jujur — tidak mengarah ke
+   * mana pun.
    */
   const handleCheckPromo = async (item: PromoMenu) => {
-    setLastClickNotice(
-      `Tautan untuk ${item.menuName} (${item.merchant}) belum dipasang. Admin belum menambahkan tautan asli dari aplikasi Shopee untuk menu ini — silakan cek artikel terkait atau kembali lagi nanti.`
-    );
     const { platform, subId } = getTrafficContextFromUrl();
     try {
       await onTrackClick(item.id, platform, subId || item.subIdDefault);
       trackGa4Event('promo_check_click', { merchant: item.merchant, menu_id: item.id });
     } catch {
-      // Pencatatan anonim gagal — pemberitahuan di atas tetap ditampilkan.
+      // Pencatatan anonim gagal — lanjutkan membuka tautan bila ada.
     }
+    if (item.affiliateUrl) {
+      window.open(item.affiliateUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    setLastClickNotice(
+      `Tautan untuk ${item.menuName} (${item.merchant}) belum dipasang. Admin belum menambahkan tautan asli dari aplikasi Shopee untuk menu ini — silakan cek artikel terkait atau kembali lagi nanti.`
+    );
   };
 
   const handleRunDailyCuration = async () => {

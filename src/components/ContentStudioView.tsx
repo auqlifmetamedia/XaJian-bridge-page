@@ -11,8 +11,9 @@ import {
   Trash2,
   Video,
 } from 'lucide-react';
-import type { ArticleInput, GeneratedTrendContent, PromoMenu, PublishedArticle } from '../types';
+import type { ArticleInput, GeneratedTrendContent, PromoMenu, PublishedArticle, Recommendation, RecommendationInput } from '../types';
 import { safeFetchJson } from '../utils/api';
+import { RecommendationsManager } from './RecommendationsManager';
 import {
   COMPLIANCE_CHECKLIST,
   isChecklistComplete,
@@ -27,10 +28,16 @@ interface ContentStudioViewProps {
   onSessionExpired: () => void;
   promos: PromoMenu[];
   articles: PublishedArticle[];
+  recommendations: Recommendation[];
   onSaveArticle: (input: ArticleInput) => Promise<PublishedArticle>;
   onPublishArticle: (id: string) => Promise<PublishedArticle>;
   onUnpublishArticle: (id: string) => Promise<PublishedArticle>;
   onDeleteArticle: (id: string) => Promise<void>;
+  onSaveRecommendation: (input: RecommendationInput) => Promise<Recommendation>;
+  onPublishRecommendation: (id: string) => Promise<Recommendation>;
+  onUnpublishRecommendation: (id: string) => Promise<Recommendation>;
+  onDeleteRecommendation: (id: string) => Promise<void>;
+  onSavePromoLink: (promoId: string, affiliateUrl: string, subId: string) => Promise<PromoMenu>;
 }
 
 const EMPTY_CHECKLIST: Record<string, boolean> = Object.fromEntries(
@@ -42,10 +49,16 @@ export function ContentStudioView({
   onSessionExpired,
   promos,
   articles,
+  recommendations,
   onSaveArticle,
   onPublishArticle,
   onUnpublishArticle,
   onDeleteArticle,
+  onSaveRecommendation,
+  onPublishRecommendation,
+  onUnpublishRecommendation,
+  onDeleteRecommendation,
+  onSavePromoLink,
 }: ContentStudioViewProps) {
   const [topic, setTopic] = useState('Promo Kopi Gula Aren & Ayam Geprek Viral Tanggal Tua');
   const [targetPlatform, setTargetPlatform] = useState('TikTok Ads & Instagram Reels');
@@ -803,6 +816,17 @@ export function ContentStudioView({
           )}
         </div>
       </section>
+
+      {/* --- Rekomendasi & tautan promo showcase (tautan Shopee asli) --- */}
+      <RecommendationsManager
+        promos={promos}
+        recommendations={recommendations}
+        onSaveRecommendation={onSaveRecommendation}
+        onPublishRecommendation={onPublishRecommendation}
+        onUnpublishRecommendation={onUnpublishRecommendation}
+        onDeleteRecommendation={onDeleteRecommendation}
+        onSavePromoLink={onSavePromoLink}
+      />
     </div>
   );
 }

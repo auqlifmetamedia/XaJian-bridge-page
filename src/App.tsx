@@ -19,19 +19,22 @@ import type {
   PromoMenu,
   PublishedArticle,
   RealtimeNotification,
+  Recommendation,
+  RecommendationInput,
 } from './types';
 import { NonJsonApiError, safeFetchJson } from './utils/api';
 import { formatRupiah } from './utils/format';
 import { initGa4, trackGa4Event } from './utils/ga4';
 import { articleUrl, parseArticlePath, slugify } from './utils/slug';
 import { ArticleDetailView } from './components/ArticleDetailView';
+import { RecommendationsSection } from './components/RecommendationsSection';
 
 type AdminTab = 'analytics' | 'ads' | 'studio' | 'crm';
 
 const FRONT_NAV_LINKS = [
   { href: '#beranda', label: 'Beranda' },
   { href: '#perbandingan-promo', label: 'Promo Spesial' },
-  { href: '#rekomendasi-harian', label: 'Rekomendasi' },
+  { href: '#rekomendasi', label: 'Rekomendasi' },
   { href: '#artikel', label: 'Artikel' },
   { href: '#cara-pesan', label: 'Cara Pesan' },
   { href: '#syarat-ketentuan', label: 'Syarat & Ketentuan' },
@@ -65,6 +68,7 @@ export default function App() {
   // Public consumer state
   const [publicPromos, setPublicPromos] = useState<PromoMenu[]>([]);
   const [publicArticles, setPublicArticles] = useState<PublishedArticle[]>([]);
+  const [publicRecommendations, setPublicRecommendations] = useState<Recommendation[]>([]);
   // Rute artikel SEO: /{category}/{slug}. Null = beranda.
   const [articleRoute, setArticleRoute] = useState<{ category: string; slug: string } | null>(() =>
     typeof window === 'undefined' ? null : parseArticlePath(window.location.pathname)
@@ -136,6 +140,16 @@ export default function App() {
       }
     } catch {
       setPublicArticles([]);
+    }
+
+    // Rekomendasi & promo terbaru publik (hanya yang berstatus published).
+    try {
+      const { ok, data } = await safeFetchJson<{ recommendations?: Recommendation[] }>('/api/recommendations');
+      if (ok && Array.isArray(data.recommendations)) {
+        setPublicRecommendations(data.recommendations);
+      }
+    } catch {
+      setPublicRecommendations([]);
     }
   }, []);
 
@@ -628,6 +642,139 @@ export default function App() {
     applyArticlesResponse(data);
   };
 
+  // --- Rekomendasi (publish dari Studio UGC) ---
+  const applyRecommendationsResponse = (data: {
+    recommendations?: Recommendation[];
+    promos?: PromoMenu[];
+  }) => {
+    if (data.recommendations) {
+      setAdminState((prev) => (prev ? { ...prev, recommendations: data.recommendations! } : prev));
+      setPublicRecommendations(data.recommendations.filter((r) => r.status === 'published'));
+    }
+    if (data.promos) {
+      setAdminState((prev) => (prev ? { ...prev, promos: data.promos! } : prev));
+      setPublicPromos(data.promos);
+    }
+  };
+
+  const handleSaveRecommendation = async (input: RecommendationInput): Promise<Recommendation> => {
+    const token = requireAdminToken();
+    const { ok, status, data } = await safeFetchJson<{
+      recommendation?: Recommendation;
+      recommendations?: Recommendation[];
+      error?: string;
+      errors?: string[];
+    }>('/api/admin/recommendations', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(input),
+    });
+    if (status === 401) {
+      handleSessionExpired();
+      throw new Error('Sesi admin telah berakhir.');
+    }
+    if (!ok || !data.recommendation) {
+      throw new Error(data.errors?.[0] || data.error || 'Gagal menyimpan rekomendasi.');
+    }
+    applyRecommendationsResponse(data);
+    return data.recommendation;
+  };
+
+  const handlePublishRecommendation = async (id: string): Promise<Recommendation> => {
+    const token = requireAdminToken();
+    const { ok, status, data } = await safeFetchJson<{
+      recommendation?: Recommendation;
+      recommendations?: Recommendation[];
+      error?: string;
+      errors?: string[];
+    }>(`/api/admin/recommendations/${encodeURIComponent(id)}/publish`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ complianceConfirmed: true }),
+    });
+    if (status === 401) {
+      handleSessionExpired();
+      throw new Error('Sesi admin telah berakhir.');
+    }
+    if (!ok || !data.recommendation) {
+      throw new Error(data.errors?.[0] || data.error || 'Gagal mempublish rekomendasi.');
+    }
+    applyRecommendationsResponse(data);
+    return data.recommendation;
+  };
+
+  const handleUnpublishRecommendation = async (id: string): Promise<Recommendation> => {
+    const token = requireAdminToken();
+    const { ok, status, data } = await safeFetchJson<{
+      recommendation?: Recommendation;
+      recommendations?: Recommendation[];
+      error?: string;
+    }>(`/api/admin/recommendations/${encodeURIComponent(id)}/unpublish`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (status === 401) {
+      handleSessionExpired();
+      throw new Error('Sesi admin telah berakhir.');
+    }
+    if (!ok || !data.recommendation) {
+      throw new Error(data.error || 'Gagal mengubah rekomendasi menjadi draf.');
+    }
+    applyRecommendationsResponse(data);
+    return data.recommendation;
+  };
+
+  const handleDeleteRecommendation = async (id: string): Promise<void> => {
+    const token = requireAdminToken();
+    const { ok, status, data } = await safeFetchJson<{
+      recommendations?: Recommendation[];
+      error?: string;
+    }>(`/api/admin/recommendations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (status === 401) {
+      handleSessionExpired();
+      throw new Error('Sesi admin telah berakhir.');
+    }
+    if (!ok) {
+      throw new Error(data.error || 'Gagal menghapus rekomendasi.');
+    }
+    applyRecommendationsResponse(data);
+  };
+
+  const handleSavePromoLink = async (promoId: string, affiliateUrl: string, subId: string): Promise<PromoMenu> => {
+    const token = requireAdminToken();
+    const { ok, status, data } = await safeFetchJson<{
+      promo?: PromoMenu;
+      promos?: PromoMenu[];
+      error?: string;
+      errors?: string[];
+    }>(`/api/admin/promos/${encodeURIComponent(promoId)}/link`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ affiliateUrl, subId }),
+    });
+    if (status === 401) {
+      handleSessionExpired();
+      throw new Error('Sesi admin telah berakhir.');
+    }
+    if (!ok || !data.promo) {
+      throw new Error(data.errors?.[0] || data.error || 'Gagal menyimpan tautan promo.');
+    }
+    applyRecommendationsResponse(data);
+    return data.promo;
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
       {/* 3-Zone Top Bar Contract */}
@@ -843,10 +990,16 @@ export default function App() {
                   onSessionExpired={handleSessionExpired}
                   promos={adminState.promos}
                   articles={adminState.articles || []}
+                  recommendations={adminState.recommendations || []}
                   onSaveArticle={handleSaveArticle}
                   onPublishArticle={handlePublishArticle}
                   onUnpublishArticle={handleUnpublishArticle}
                   onDeleteArticle={handleDeleteArticle}
+                  onSaveRecommendation={handleSaveRecommendation}
+                  onPublishRecommendation={handlePublishRecommendation}
+                  onUnpublishRecommendation={handleUnpublishRecommendation}
+                  onDeleteRecommendation={handleDeleteRecommendation}
+                  onSavePromoLink={handleSavePromoLink}
                 />
               )}
 
@@ -905,6 +1058,9 @@ export default function App() {
         ) : (
           <>
             <PromoShowcaseView promos={publicPromos} onTrackClick={handleTrackClick} />
+            <div className="mt-12">
+              <RecommendationsSection recommendations={publicRecommendations} />
+            </div>
             <div className="mt-12">
               <ArticlesSection articles={publicArticles} onOpenArticle={handleOpenArticle} />
             </div>

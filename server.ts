@@ -21,9 +21,19 @@ import type {
   PromoMenu,
   PublishedArticle,
   RealtimeNotification,
+  Recommendation,
+  RecommendationCategory,
+  RecommendationInput,
   ReportPeriod,
 } from './src/types.ts';
-import { isShopeeAffiliateUrl, validateArticleContent, cleanSubId } from './src/utils/affiliateLink.ts';
+import {
+  FORBIDDEN_TEXT_PATTERNS,
+  findUrlsInText,
+  isShopeeAffiliateUrl,
+  validateAffiliateUrl,
+  validateArticleContent,
+  cleanSubId,
+} from './src/utils/affiliateLink.ts';
 import {
   countWebsiteClick,
   createShopeeAdminState,
@@ -414,6 +424,7 @@ const initialReports: Record<ReportPeriod, PeriodReportPoint[]> = {
 const state: AppStatePayload = {
   promos: initialPromos,
   articles: [],
+  recommendations: [],
   clicks: initialClicks,
   campaigns: initialCampaigns,
   optimizedLinks: initialOptimizedLinks,
@@ -599,6 +610,118 @@ function publicArticles(): PublishedArticle[] {
     .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
 }
 
+const RECOMMENDATION_CATEGORIES: RecommendationCategory[] = [
+  'Makanan Berat',
+  'Kopi & Minuman',
+  'Camilan Viral',
+  'Hemat Tanggal Tua',
+];
+
+const MEAL_SLOTS = ['Sarapan', 'Makan Siang', 'Ngopi Sore', 'Makan Malam'] as const;
+
+/** Validasi + normalisasi input rekomendasi (cermin src/worker.ts). */
+function validateRecommendationInput(body: unknown): {
+  recommendation: RecommendationInput | null;
+  errors: string[];
+} {
+  const raw = (body || {}) as Partial<RecommendationInput>;
+  const category = RECOMMENDATION_CATEGORIES.includes(raw.category as RecommendationCategory)
+    ? (raw.category as RecommendationCategory)
+    : 'Makanan Berat';
+  const mealSlot =
+    typeof raw.mealSlot === 'string' && (MEAL_SLOTS as readonly string[]).includes(raw.mealSlot)
+      ? raw.mealSlot
+      : undefined;
+  const recommendation: RecommendationInput = {
+    id: typeof raw.id === 'string' ? raw.id.trim() : undefined,
+    merchant: typeof raw.merchant === 'string' ? raw.merchant.trim().slice(0, 120) : '',
+    branch: typeof raw.branch === 'string' ? raw.branch.trim().slice(0, 80) : undefined,
+    menuName: typeof raw.menuName === 'string' ? raw.menuName.trim().slice(0, 160) : '',
+    info: typeof raw.info === 'string' ? raw.info.trim().slice(0, 200) : undefined,
+    category,
+    city: typeof raw.city === 'string' ? raw.city.trim().slice(0, 80) : '',
+    mealSlot,
+    affiliateUrl: typeof raw.affiliateUrl === 'string' ? raw.affiliateUrl.trim() : '',
+    subId: cleanSubId(typeof raw.subId === 'string' ? raw.subId : ''),
+    imageUrl:
+      typeof raw.imageUrl === 'string' && raw.imageUrl.trim()
+        ? raw.imageUrl.trim().slice(0, 200)
+        : undefined,
+    status: raw.status === 'published' ? 'published' : 'draft',
+    complianceConfirmed: raw.complianceConfirmed === true,
+  };
+  const errors: string[] = [];
+  if (recommendation.merchant.length < 2) errors.push('Nama merchant minimal 2 karakter.');
+  if (recommendation.menuName.length < 3) errors.push('Nama menu/promo minimal 3 karakter.');
+  if (recommendation.city.length < 2) errors.push('Kota referensi wajib diisi (mis. Jakarta Selatan).');
+  for (const text of [recommendation.merchant, recommendation.menuName, recommendation.info || '']) {
+    for (const { pattern, label } of FORBIDDEN_TEXT_PATTERNS) {
+      if (pattern.test(text)) errors.push(`Teks rekomendasi tidak boleh mengandung ${label} (S&K Pasal 2.7).`);
+    }
+  }
+  for (const foundUrl of findUrlsInText(recommendation.info || '')) {
+    if (!isShopeeAffiliateUrl(foundUrl)) {
+      errors.push('Info rekomendasi hanya boleh menaut ke Shopee, bukan platform lain (Pasal 7.2(e)).');
+    }
+  }
+  const urlCheck = validateAffiliateUrl(recommendation.affiliateUrl);
+  if (!urlCheck.ok && urlCheck.error) errors.push(urlCheck.error);
+  if (recommendation.imageUrl !== undefined && !recommendation.imageUrl.startsWith('/')) {
+    errors.push('URL gambar harus berupa path situs, mis. "/images/nama-gambar.jpg".');
+  }
+  if (recommendation.status === 'published' && !recommendation.complianceConfirmed) {
+    errors.push('Checklist kepatuhan harus dicentang semua sebelum publish.');
+  }
+  return { recommendation, errors };
+}
+
+function saveRecommendation(input: RecommendationInput): Recommendation {
+  const now = new Date().toISOString();
+  if (input.id) {
+    const existing = state.recommendations.find((r) => r.id === input.id);
+    if (existing) {
+      existing.merchant = input.merchant;
+      existing.branch = input.branch || '';
+      existing.menuName = input.menuName;
+      existing.info = input.info || '';
+      existing.category = input.category || 'Makanan Berat';
+      existing.city = input.city;
+      existing.mealSlot = input.mealSlot;
+      existing.affiliateUrl = input.affiliateUrl;
+      existing.subId = input.subId || '';
+      if (input.imageUrl !== undefined) existing.imageUrl = input.imageUrl;
+      existing.status = input.status;
+      existing.updatedAt = now;
+      return existing;
+    }
+  }
+  const created: Recommendation = {
+    id: `rec-${Date.now().toString(36)}`,
+    merchant: input.merchant,
+    branch: input.branch || '',
+    menuName: input.menuName,
+    info: input.info || '',
+    category: input.category || 'Makanan Berat',
+    city: input.city,
+    mealSlot: input.mealSlot,
+    affiliateUrl: input.affiliateUrl,
+    subId: input.subId || '',
+    imageUrl: input.imageUrl || '',
+    status: input.status,
+    clicks: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  state.recommendations.unshift(created);
+  return created;
+}
+
+function publicRecommendations(): Recommendation[] {
+  return [...state.recommendations]
+    .filter((r) => r.status === 'published')
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -750,6 +873,20 @@ async function startServer() {
     res.json({ ok: true, clicks: article.clicks });
   });
 
+  // Rekomendasi & promo terbaru publik (hanya yang berstatus published).
+  app.get('/api/recommendations', (_req: Request, res: Response) => {
+    res.json({ recommendations: publicRecommendations() });
+  });
+
+  // Hitungan klik anonim pada tombol "Cek Promo" rekomendasi.
+  app.post('/api/recommendations/:id/click', (req: Request, res: Response) => {
+    const rec = state.recommendations.find((r) => r.id === String(req.params.id));
+    if (!rec) return res.status(404).json({ error: 'Rekomendasi tidak ditemukan.' });
+    rec.clicks += 1;
+    countWebsiteClick(shopeeState, rec.subId || '');
+    res.json({ ok: true, clicks: rec.clicks });
+  });
+
   // Protected Full Admin State
   app.get('/api/admin/state', requireAdmin, (req: Request, res: Response) => {
     res.json({ state });
@@ -795,6 +932,63 @@ async function startServer() {
     if (idx === -1) return res.status(404).json({ error: 'Artikel tidak ditemukan.' });
     state.articles.splice(idx, 1);
     res.json({ ok: true, articles: state.articles });
+  });
+
+  // --- Rekomendasi admin: buat/update, publish, unpublish, hapus ---
+  app.post('/api/admin/recommendations', requireAdmin, (req: Request, res: Response) => {
+    const { recommendation, errors } = validateRecommendationInput(req.body);
+    if (!recommendation || errors.length > 0) {
+      return res.status(400).json({ error: 'Rekomendasi tidak lolos validasi.', errors });
+    }
+    const saved = saveRecommendation(recommendation);
+    res.json({ ok: true, recommendation: saved, recommendations: state.recommendations, kvPersisted: false });
+  });
+
+  app.post('/api/admin/recommendations/:id/publish', requireAdmin, (req: Request, res: Response) => {
+    const existing = state.recommendations.find((r) => r.id === String(req.params.id));
+    if (!existing) return res.status(404).json({ error: 'Rekomendasi tidak ditemukan.' });
+    const body = (req.body || {}) as { complianceConfirmed?: boolean };
+    const { errors } = validateRecommendationInput({
+      ...existing,
+      status: 'published',
+      complianceConfirmed: body.complianceConfirmed === true,
+    });
+    if (errors.length > 0) {
+      return res.status(400).json({ error: 'Rekomendasi tidak lolos validasi.', errors });
+    }
+    existing.status = 'published';
+    existing.updatedAt = new Date().toISOString();
+    res.json({ ok: true, recommendation: existing, recommendations: state.recommendations, kvPersisted: false });
+  });
+
+  app.post('/api/admin/recommendations/:id/unpublish', requireAdmin, (req: Request, res: Response) => {
+    const existing = state.recommendations.find((r) => r.id === String(req.params.id));
+    if (!existing) return res.status(404).json({ error: 'Rekomendasi tidak ditemukan.' });
+    existing.status = 'draft';
+    existing.updatedAt = new Date().toISOString();
+    res.json({ ok: true, recommendation: existing, recommendations: state.recommendations, kvPersisted: false });
+  });
+
+  app.delete('/api/admin/recommendations/:id', requireAdmin, (req: Request, res: Response) => {
+    const idx = state.recommendations.findIndex((r) => r.id === String(req.params.id));
+    if (idx === -1) return res.status(404).json({ error: 'Rekomendasi tidak ditemukan.' });
+    state.recommendations.splice(idx, 1);
+    res.json({ ok: true, recommendations: state.recommendations, kvPersisted: false });
+  });
+
+  // --- Tautan asli untuk kartu promo showcase (cermin rute Worker) ---
+  app.post('/api/admin/promos/:id/link', requireAdmin, (req: Request, res: Response) => {
+    const promo = state.promos.find((p) => p.id === String(req.params.id));
+    if (!promo) return res.status(404).json({ error: 'Promo tidak ditemukan.' });
+    const body = (req.body || {}) as { affiliateUrl?: string; subId?: string };
+    const affiliateUrl = typeof body.affiliateUrl === 'string' ? body.affiliateUrl.trim() : '';
+    const urlCheck = validateAffiliateUrl(affiliateUrl);
+    if (!urlCheck.ok) {
+      return res.status(400).json({ error: 'Tautan tidak lolos validasi.', errors: [urlCheck.error || 'Tautan Shopee tidak valid.'] });
+    }
+    promo.affiliateUrl = affiliateUrl;
+    promo.subIdDefault = cleanSubId(typeof body.subId === 'string' ? body.subId : promo.subIdDefault);
+    res.json({ ok: true, promo, promos: state.promos, kvPersisted: false });
   });
 
   // --- Laporan Shopee (admin only; data penghasilan TIDAK tampil di publik) ---

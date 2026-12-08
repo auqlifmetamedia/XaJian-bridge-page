@@ -21,9 +21,65 @@ export interface PromoMenu {
   imageUrl: string;
   subIdDefault: string;
   isTrending: boolean;
+  /** Tautan Shopee asli (dari aplikasi Shopee) untuk kartu ini. Kosong = belum dipasang — kartu tidak menampilkan tombol "Cek Promo". */
+  affiliateUrl?: string;
 }
 
 export type ArticleStatus = 'draft' | 'published';
+
+export type RecommendationCategory = PromoMenu['category'];
+
+/**
+ * Rekomendasi & promo terbaru — BERBEDA dari artikel. Kartu ringkas: merchant,
+ * menu/promo, info singkat, kota referensi, dan satu tombol "Cek Promo" yang
+ * membuka tautan Shopee asli di tab baru. `affiliateUrl` WAJIB tautan Shopee
+ * asli yang disalin dari aplikasi Shopee (divalidasi server & client).
+ *
+ * Soal cabang terdekat: tautan ini menunjuk ke SATU resto (mis. Mie Gacoan
+ * Kemang). Saat pengunjung mengklik, aplikasi Shopee yang menampilkan cabang
+ * terdekat dari lokasi pengunjung — bukan situs ini. Jadi kartu cukup menulis
+ * kota/cabang referensi; pengunjung di luar kota tetap diarahkan aplikasi ke
+ * cabang terdekat resto yang sama (berlaku untuk resto nasional bercabang banyak).
+ *
+ * TIDAK ada harga, diskon, kode voucher, rating, atau jumlah terjual di sini —
+ * semua itu hanya boleh dicek di aplikasi saat pengunjung mengklik.
+ */
+export interface Recommendation {
+  id: string;
+  merchant: string;
+  /** Cabang referensi, mis. "Kemang". Opsional. */
+  branch?: string;
+  menuName: string;
+  /** Info singkat padat, mis. "Paket berdua, gratis 2 es teh". Opsional, maks. 200 karakter. */
+  info?: string;
+  category: RecommendationCategory;
+  /** Kota referensi, mis. "Jakarta Selatan". Teks bebas (jangkauan nasional). */
+  city: string;
+  mealSlot?: MealSlot;
+  affiliateUrl: string;
+  subId?: string;
+  imageUrl?: string;
+  status: ArticleStatus;
+  clicks: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RecommendationInput {
+  id?: string;
+  merchant: string;
+  branch?: string;
+  menuName: string;
+  info?: string;
+  category?: RecommendationCategory;
+  city: string;
+  mealSlot?: MealSlot;
+  affiliateUrl: string;
+  subId?: string;
+  imageUrl?: string;
+  status: ArticleStatus;
+  complianceConfirmed: boolean;
+}
 
 /**
  * Artikel yang dipublish admin. `affiliateUrl` WAJIB tautan Shopee asli yang
@@ -201,6 +257,7 @@ export interface GeneratedTrendContent {
 export interface AppStatePayload {
   promos: PromoMenu[];
   articles: PublishedArticle[];
+  recommendations: Recommendation[];
   clicks: ClickEvent[];
   campaigns: AdCampaign[];
   optimizedLinks: OptimizedLink[];
