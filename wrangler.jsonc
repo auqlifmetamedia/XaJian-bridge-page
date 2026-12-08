@@ -7,7 +7,12 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    // Worker HARUS jalan dulu untuk rute-rute ini, kalau tidak permintaan
+    // langsung dilayani aset statis (SPA fallback -> index.html) dan handler
+    // Worker tidak pernah terpanggil. Kejadian 8 Des 2026: setelah deploy,
+    // /images/seindonesia-b1g1.jpg, /sitemap.xml, dan /robots.txt semuanya
+    // mengembalikan index.html padahal handler-nya sudah ada di worker.ts.
+    "run_worker_first": ["/api/*", "/images/*", "/sitemap.xml", "/robots.txt"]
   },
   // --- Persistensi artikel (Cloudflare KV) ---
   // Artikel disimpan di KV dengan binding XAJIAN_KV, key "articles".
