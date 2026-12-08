@@ -9,4 +9,26 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   }
+  // --- Persistensi artikel (Cloudflare KV) ---
+  // Artikel disimpan di KV dengan binding XAJIAN_KV, key "articles".
+  // Tanpa binding ini Worker tetap jalan (fallback in-memory), TAPI artikel
+  // tidak akan tampil publik secara konsisten: setiap POP Cloudflare punya
+  // isolate sendiri, jadi artikel yang dibuat di satu isolate tidak terlihat
+  // dari isolate lain (kejadian 8 Des 2026: POST 200 published, GET publik []).
+  //
+  // Cara pasang (lihat KV-SETUP.md):
+  // 1. Di Cloudflare Dashboard: Workers & Pages > KV > Create namespace
+  //    dengan nama "xajian-kv", lalu salin Namespace ID-nya.
+  // 2. Cara A (dashboard, disarankan — sama seperti ADMIN_PASSCODE):
+  //    Workers & Pages > xajian-bridge-page > Settings > Variables >
+  //    Add binding > KV namespace > Variable name: XAJIAN_KV,
+  //    pilih namespace "xajian-kv" > Deploy.
+  // 3. Cara B (file ini): hapus komentar blok di bawah, isi "id" dengan
+  //    Namespace ID dari langkah 1, lalu deploy ulang.
+  //    "kv_namespaces": [
+  //      {
+  //        "binding": "XAJIAN_KV",
+  //        "id": "ISI-NAMESPACE-ID-DI-SINI"
+  //      }
+  //    ]
 }

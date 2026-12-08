@@ -31,8 +31,22 @@ interface AssetsFetcher {
   fetch(request: Request): Promise<Response>;
 }
 
+// Minimal KVNamespace agar tidak butuh @cloudflare/workers-types.
+// Binding dibuat di Cloudflare Dashboard (Workers > xajian-bridge-page >
+// Settings > Variables > KV Namespace Bindings, nama variabel XAJIAN_KV)
+// atau lewat wrangler.jsonc — lihat KV-SETUP.md. Kalau binding belum ada,
+// kode tetap jalan dengan fallback in-memory (dev server / sebelum KV dipasang).
+interface KVNamespace {
+  get(key: string, type: 'json'): Promise<unknown>;
+  get(key: string, type: 'text'): Promise<string | null>;
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
 interface WorkerEnv {
   ASSETS?: AssetsFetcher;
+  XAJIAN_KV?: KVNamespace;
   ADMIN_PASSCODE?: string;
   SESSION_SECRET?: string;
   GEMINI_API_KEY?: string;
@@ -434,6 +448,8 @@ const state: AppStatePayload = {
 // State laporan Shopee — TERPISAH dari `state` di atas supaya kredensial API
 // tidak pernah ikut terkirim lewat /api/admin/state. In-memory: kredensial,
 // impor CSV, dan hitungan klik website hilang saat Worker restart/redeploy.
+// Artikel TIDAK lagi di sini — artikel disimpan di KV (lihat
+// loadArticlesFromKV/persistArticlesToKV) supaya tampil di semua POP.
 const shopeeState = createShopeeAdminState();
 
 /**
@@ -546,6 +562,63 @@ function publicArticles(): PublishedArticle[] {
     .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
 }
 
+// --- Persistensi artikel di Cloudflare KV ---
+// Masalah yang diperbaiki (8 Des 2026): artikel hanya tersimpan di variabel
+// `state` in-memory. Setiap POP Cloudflare menjalankan isolate Worker
+// sendiri-sendiri, jadi artikel yang dibuat di satu isolate tidak terlihat
+// dari isolate lain — GET /api/articles publik selalu []. KV adalah
+// penyimpanan yang dibagikan semua isolate, jadi artikel tetap tampil dan
+// tidak hilang saat restart/redeploy.
+// Satu key "articles" berisi JSON array PublishedArticle[]. KV bersifat
+// eventually consistent (biasanya <60 detik antar POP), jadi setelah publish
+// publik bisa butuh beberapa detik sebelum tampil di semua wilayah — itu
+// normal, bukan hilang.
+// Tanpa binding XAJIAN_KV, semua fungsi di bawah ini no-op dan perilaku
+// kembali ke in-memory seperti sebelumnya (dipakai dev server lokal).
+const ARTICLES_KV_KEY = 'articles';
+
+function isValidArticleArray(value: unknown): value is PublishedArticle[] {
+  if (!Array.isArray(value)) return false;
+  return value.every(
+    (a) =>
+      a &&
+      typeof a === 'object' &&
+      typeof (a as PublishedArticle).id === 'string' &&
+      typeof (a as PublishedArticle).title === 'string' &&
+      typeof (a as PublishedArticle).body === 'string' &&
+      typeof (a as PublishedArticle).affiliateUrl === 'string'
+  );
+}
+
+async function loadArticlesFromKV(env: WorkerEnv): Promise<void> {
+  if (!env.XAJIAN_KV) return;
+  try {
+    const stored = await env.XAJIAN_KV.get(ARTICLES_KV_KEY, 'json');
+    if (isValidArticleArray(stored)) {
+      state.articles = stored;
+    } else if (stored === null) {
+      state.articles = [];
+    }
+    // Bentuk data tidak dikenal: biarkan state in-memory apa adanya, jangan
+    // menimpa dengan data rusak.
+  } catch {
+    // KV gagal dibaca (mis. gangguan jaringan): jangan gagalkan request,
+    // pakai cache in-memory isolate ini.
+  }
+}
+
+async function persistArticlesToKV(env: WorkerEnv): Promise<void> {
+  if (!env.XAJIAN_KV) return;
+  try {
+    await env.XAJIAN_KV.put(ARTICLES_KV_KEY, JSON.stringify(state.articles));
+  } catch {
+    // Gagal tulis KV: artikel tetap ada di memori isolate ini, tapi tidak
+    // dijamin tampil publik. Endpoint pemanggil tetap mengembalikan sukses
+    // seperti sebelumnya; kegagalan KV tercatat lewat perilaku ini dan
+    // harus dicek lewat /api/articles setelah publish.
+  }
+}
+
 async function callGeminiRest(env: WorkerEnv, prompt: string, useSearch = false) {
   const apiKey = env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -614,15 +687,18 @@ export default {
 
     // Artikel publik (hanya yang berstatus published)
     if (pathname === '/api/articles' && request.method === 'GET') {
+      await loadArticlesFromKV(env);
       return jsonResponse({ articles: publicArticles() });
     }
 
     // Hitungan klik anonim pada tautan artikel (tanpa cookie, tanpa redirect)
     if (pathname.startsWith('/api/articles/') && pathname.endsWith('/click') && request.method === 'POST') {
+      await loadArticlesFromKV(env);
       const id = pathname.slice('/api/articles/'.length, -'/click'.length);
       const article = state.articles.find((a) => a.id === id);
       if (!article) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
       article.clicks += 1;
+      await persistArticlesToKV(env);
       // Klik artikel juga masuk hitungan "Klik website" per (tanggal, Sub-ID).
       countWebsiteClick(shopeeState, article.subId || '');
       return jsonResponse({ ok: true, clicks: article.clicks });
@@ -801,24 +877,30 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
     }
 
     if (pathname === '/api/admin/state' && request.method === 'GET') {
+      await loadArticlesFromKV(env);
       return jsonResponse({
         state: { ...state, ga4MeasurementId: gaId },
       });
     }
 
     // --- Artikel admin: buat/update, publish, unpublish, hapus ---
+    // Setiap perubahan dimuat dari KV dulu lalu ditulis kembali ke KV, supaya
+    // admin dan publik selalu melihat daftar artikel yang sama di semua POP.
     if (pathname === '/api/admin/articles' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
       const { article, errors } = validateArticleInput(body);
       if (!article || errors.length > 0) {
         return jsonResponse({ error: 'Artikel tidak lolos validasi.', errors }, 400);
       }
+      await loadArticlesFromKV(env);
       const saved = saveArticle(article);
+      await persistArticlesToKV(env);
       return jsonResponse({ ok: true, article: saved, articles: state.articles });
     }
 
     if (pathname.startsWith('/api/admin/articles/') && pathname.endsWith('/publish') && request.method === 'POST') {
       const id = pathname.slice('/api/admin/articles/'.length, -'/publish'.length);
+      await loadArticlesFromKV(env);
       const existing = state.articles.find((a) => a.id === id);
       if (!existing) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
       const body = (await request.json().catch(() => ({}))) as { complianceConfirmed?: boolean };
@@ -828,23 +910,28 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       }
       existing.status = 'published';
       existing.updatedAt = new Date().toISOString();
+      await persistArticlesToKV(env);
       return jsonResponse({ ok: true, article: existing, articles: state.articles });
     }
 
     if (pathname.startsWith('/api/admin/articles/') && pathname.endsWith('/unpublish') && request.method === 'POST') {
       const id = pathname.slice('/api/admin/articles/'.length, -'/unpublish'.length);
+      await loadArticlesFromKV(env);
       const existing = state.articles.find((a) => a.id === id);
       if (!existing) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
       existing.status = 'draft';
       existing.updatedAt = new Date().toISOString();
+      await persistArticlesToKV(env);
       return jsonResponse({ ok: true, article: existing, articles: state.articles });
     }
 
     if (pathname.startsWith('/api/admin/articles/') && request.method === 'DELETE') {
       const id = pathname.slice('/api/admin/articles/'.length);
+      await loadArticlesFromKV(env);
       const idx = state.articles.findIndex((a) => a.id === id);
       if (idx === -1) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
       state.articles.splice(idx, 1);
+      await persistArticlesToKV(env);
       return jsonResponse({ ok: true, articles: state.articles });
     }
 
