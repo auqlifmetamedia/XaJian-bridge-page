@@ -24,7 +24,7 @@ export function AdminLoginView({
   const [checkingStatus, setCheckingStatus] = useState(true);
   const [needsInitialSetup, setNeedsInitialSetup] = useState(false);
 
-  const [email, setEmail] = useState('admin@xajian.id');
+  const [email, setEmail] = useState('admin@xajian.online');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -166,7 +166,7 @@ export function AdminLoginView({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
-                  placeholder="admin@xajian.id"
+                  placeholder="admin@xajian.online"
                 />
               </label>
 

@@ -42,7 +42,7 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
 let claimedAdminHash: string | null = null;
-let claimedAdminEmail = 'admin@xajian.id';
+let claimedAdminEmail = 'admin@xajian.online';
 const activeTokenIds = new Set<string>();
 const loginRateMap = new Map<string, { count: number; resetAt: number }>();
 
@@ -595,11 +595,11 @@ async function startServer() {
     if (isEnvPasscodeConfigured() || claimedAdminHash !== null) {
       return res.status(403).json({ error: 'Kata sandi admin sudah dikonfigurasi. Silakan masuk melalui form login.' });
     }
-    const { email = 'admin@xajian.id', password } = req.body as { email?: string; password?: string };
+    const { email = 'admin@xajian.online', password } = req.body as { email?: string; password?: string };
     if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
       return res.status(400).json({ error: 'Kata sandi minimal 6 karakter dan maksimal 128 karakter.' });
     }
-    const cleanEmail = typeof email === 'string' && email.trim() ? email.trim().slice(0, 100) : 'admin@xajian.id';
+    const cleanEmail = typeof email === 'string' && email.trim() ? email.trim().slice(0, 100) : 'admin@xajian.online';
     const salt = crypto.randomBytes(16).toString('hex');
     const derived = crypto.scryptSync(password, salt, 64).toString('hex');
     claimedAdminHash = `${salt}:${derived}`;

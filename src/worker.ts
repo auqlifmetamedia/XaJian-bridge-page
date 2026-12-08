@@ -44,7 +44,7 @@ const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
 let fallbackSecretHex: string | null = null;
 let claimedAdminHash: string | null = null;
-let claimedAdminEmail = 'admin@xajian.id';
+let claimedAdminEmail = 'admin@xajian.online';
 const revokedTokenIds = new Set<string>();
 const loginRateMap = new Map<string, { count: number; resetAt: number }>();
 
@@ -753,7 +753,7 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
         return jsonResponse({ error: 'Kata sandi minimal 6 karakter dan maksimal 128 karakter.' }, 400);
       }
       const cleanEmail =
-        typeof body.email === 'string' && body.email.trim() ? body.email.trim().slice(0, 100) : 'admin@xajian.id';
+        typeof body.email === 'string' && body.email.trim() ? body.email.trim().slice(0, 100) : 'admin@xajian.online';
       const saltHex = toHex(crypto.getRandomValues(new Uint8Array(16)));
       const derived = await derivePbkdf2(body.password, saltHex);
       claimedAdminHash = `${saltHex}:${toHex(derived)}`;
