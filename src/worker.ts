@@ -607,15 +607,18 @@ async function loadArticlesFromKV(env: WorkerEnv): Promise<void> {
   }
 }
 
-async function persistArticlesToKV(env: WorkerEnv): Promise<void> {
-  if (!env.XAJIAN_KV) return;
+async function persistArticlesToKV(env: WorkerEnv): Promise<boolean> {
+  // Mengembalikan true hanya bila artikel benar-benar tertulis ke KV.
+  // False = tidak ada binding XAJIAN_KV, atau tulis KV gagal — artikel
+  // hanya ada di memori isolate ini dan TIDAK dijamin tampil publik.
+  // Pemanggil wajib menampilkan nilai ini di respons (kvPersisted) supaya
+  // kegagalan persist tidak tersembunyi di balik status 200.
+  if (!env.XAJIAN_KV) return false;
   try {
     await env.XAJIAN_KV.put(ARTICLES_KV_KEY, JSON.stringify(state.articles));
+    return true;
   } catch {
-    // Gagal tulis KV: artikel tetap ada di memori isolate ini, tapi tidak
-    // dijamin tampil publik. Endpoint pemanggil tetap mengembalikan sukses
-    // seperti sebelumnya; kegagalan KV tercatat lewat perilaku ini dan
-    // harus dicek lewat /api/articles setelah publish.
+    return false;
   }
 }
 
@@ -883,6 +886,19 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       });
     }
 
+    // Diagnostik persistensi (admin only): apakah binding XAJIAN_KV aktif
+    // di Worker ini, dan berapa artikel yang terbaca dari KV. Tidak
+    // menampilkan isi artikel maupun rahasia apa pun. Dipakai untuk
+    // memastikan artikel benar-benar tersimpan, bukan hanya di memori.
+    if (pathname === '/api/admin/kv-status' && request.method === 'GET') {
+      await loadArticlesFromKV(env);
+      return jsonResponse({
+        kvConfigured: Boolean(env.XAJIAN_KV),
+        articlesInKV: state.articles.length,
+        publishedInKV: publicArticles().length,
+      });
+    }
+
     // --- Artikel admin: buat/update, publish, unpublish, hapus ---
     // Setiap perubahan dimuat dari KV dulu lalu ditulis kembali ke KV, supaya
     // admin dan publik selalu melihat daftar artikel yang sama di semua POP.
@@ -894,8 +910,8 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       }
       await loadArticlesFromKV(env);
       const saved = saveArticle(article);
-      await persistArticlesToKV(env);
-      return jsonResponse({ ok: true, article: saved, articles: state.articles });
+      const kvPersisted = await persistArticlesToKV(env);
+      return jsonResponse({ ok: true, article: saved, articles: state.articles, kvPersisted });
     }
 
     if (pathname.startsWith('/api/admin/articles/') && pathname.endsWith('/publish') && request.method === 'POST') {
@@ -910,8 +926,8 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       }
       existing.status = 'published';
       existing.updatedAt = new Date().toISOString();
-      await persistArticlesToKV(env);
-      return jsonResponse({ ok: true, article: existing, articles: state.articles });
+      const kvPersisted = await persistArticlesToKV(env);
+      return jsonResponse({ ok: true, article: existing, articles: state.articles, kvPersisted });
     }
 
     if (pathname.startsWith('/api/admin/articles/') && pathname.endsWith('/unpublish') && request.method === 'POST') {
@@ -921,8 +937,8 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       if (!existing) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
       existing.status = 'draft';
       existing.updatedAt = new Date().toISOString();
-      await persistArticlesToKV(env);
-      return jsonResponse({ ok: true, article: existing, articles: state.articles });
+      const kvPersisted = await persistArticlesToKV(env);
+      return jsonResponse({ ok: true, article: existing, articles: state.articles, kvPersisted });
     }
 
     if (pathname.startsWith('/api/admin/articles/') && request.method === 'DELETE') {
@@ -931,8 +947,8 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       const idx = state.articles.findIndex((a) => a.id === id);
       if (idx === -1) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
       state.articles.splice(idx, 1);
-      await persistArticlesToKV(env);
-      return jsonResponse({ ok: true, articles: state.articles });
+      const kvPersisted = await persistArticlesToKV(env);
+      return jsonResponse({ ok: true, articles: state.articles, kvPersisted });
     }
 
     // --- Laporan Shopee (admin only; data penghasilan TIDAK tampil di publik) ---

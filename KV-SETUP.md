@@ -49,17 +49,25 @@ KV ini.
 
 Setelah deploy:
 
-1. Buka https://xajian.online/api/articles — harus `{"articles":[]}`
-   (kosong itu benar: artikel lama `art-mxe89rai` hanya ada di memori satu
-   isolate dan sudah hilang).
-2. Publish ulang artikel SeIndonesia dari Studio UGC
+1. Cek status KV lewat admin (butuh login admin):
+   `GET /api/admin/kv-status` harus mengembalikan
+   `{"kvConfigured":true, ...}`. Kalau `kvConfigured` masih `false`,
+   berarti binding belum aktif di Worker ini — ulangi Langkah 2 dan
+   pastikan deploy dilakukan SETELAH binding dipasang.
+2. Buka https://xajian.online/api/articles — harus `{"articles":[]}`
+   (kosong itu benar: artikel lama hanya ada di memori satu isolate dan
+   sudah hilang).
+3. Publish ulang artikel SeIndonesia dari Studio UGC
    (`https://xajian.online/?admin=1`) atau minta Muse publish ulang.
-3. Cek lagi https://xajian.online/api/articles beberapa kali, tunggu
+   Respons publish harus berisi `"kvPersisted":true`. Kalau
+   `"kvPersisted":false`, artikel TIDAK tersimpan di KV — jangan lanjut,
+   cek binding dulu.
+4. Cek lagi https://xajian.online/api/articles beberapa kali, tunggu
    sampai ~60 detik. Harus ada 1 artikel berjudul
    "SeIndonesia Buy 1 Get 1: Sei Campur + Sei Ayam Reguler, Gratis 2 Es Teh Celoteh"
    dengan status `published`. KV bersifat eventually consistent, jadi jeda
    beberapa detik sampai 1 menit antar wilayah itu normal.
-4. Buka https://xajian.online/ dan cek bagian Artikel menampilkan artikel itu.
+5. Buka https://xajian.online/ dan cek bagian Artikel menampilkan artikel itu.
 
 ## Kalau artikel tetap tidak tampil
 
