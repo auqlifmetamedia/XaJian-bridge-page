@@ -266,15 +266,6 @@ export default function App() {
     setShowAdminArea(true);
   };
 
-  const handleOpenAdminLogin = () => {
-    setSessionNotice(null);
-    setShowAdminArea(true);
-    setMobileNavOpen(false);
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  };
-
   /**
    * Pencatatan klik anonim saja (S&K Pasal 6.4). XaJian TIDAK menanam cookie
    * atribusi sendiri, TIDAK mengarahkan otomatis, dan TIDAK mensimulasikan
@@ -948,13 +939,6 @@ export default function App() {
                   {link.label}
                 </a>
               ))}
-              <button
-                type="button"
-                onClick={handleOpenAdminLogin}
-                className="text-slate-500 hover:text-[#EE4D2D] font-medium transition-colors"
-              >
-                {isAdminAuthenticated ? 'Dasbor Admin' : 'Login Admin'}
-              </button>
             </div>
           </div>
         </div>
