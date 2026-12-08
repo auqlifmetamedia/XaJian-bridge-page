@@ -16,6 +16,7 @@ import type {
   ReportPeriod,
 } from './types.ts';
 import { isShopeeAffiliateUrl, validateArticleContent, cleanSubId } from './utils/affiliateLink.ts';
+import { articleUrl, slugify } from './utils/slug.ts';
 import {
   countWebsiteClick,
   createShopeeAdminState,
@@ -520,6 +521,15 @@ function validateArticleInput(body: unknown): { article: ArticleInput | null; er
       typeof raw.imageUrl === 'string' && raw.imageUrl.trim()
         ? raw.imageUrl.trim().slice(0, 200)
         : undefined,
+    // Kategori + slug URL SEO. Kosong = kategori "promo", slug dari judul.
+    category:
+      typeof raw.category === 'string' && raw.category.trim()
+        ? slugify(raw.category, 40)
+        : undefined,
+    slug:
+      typeof raw.slug === 'string' && raw.slug.trim()
+        ? slugify(raw.slug)
+        : undefined,
     status: raw.status === 'published' ? 'published' : 'draft',
     complianceConfirmed: raw.complianceConfirmed === true,
   };
@@ -531,6 +541,21 @@ function validateArticleInput(body: unknown): { article: ArticleInput | null; er
     errors.push('Checklist kepatuhan harus dicentang semua sebelum publish.');
   }
   return { article, errors };
+}
+
+/** Slug URL harus unik per kategori. Judul sama -> tambah "-2", "-3", dst. */
+function ensureUniqueSlug(category: string, baseSlug: string, excludeId?: string): string {
+  let slug = baseSlug;
+  let n = 2;
+  while (
+    state.articles.some(
+      (a) => a.id !== excludeId && (a.category || 'promo') === category && (a.slug || slugify(a.title)) === slug
+    )
+  ) {
+    slug = `${baseSlug}-${n}`;
+    n += 1;
+  }
+  return slug;
 }
 
 function saveArticle(input: ArticleInput): PublishedArticle {
@@ -547,11 +572,18 @@ function saveArticle(input: ArticleInput): PublishedArticle {
       // imageUrl undefined = form edit tidak mengirim gambar -> pertahankan
       // gambar yang sudah ada, jangan dihapus.
       if (input.imageUrl !== undefined) existing.imageUrl = input.imageUrl;
+      // Kategori/slug: ubah hanya bila dikirim; slug lama dipertahankan
+      // supaya URL yang sudah terindeks Google tidak berubah.
+      if (input.category !== undefined) existing.category = input.category;
+      if (input.slug !== undefined) {
+        existing.slug = ensureUniqueSlug(existing.category || 'promo', input.slug, existing.id);
+      }
       existing.status = input.status;
       existing.updatedAt = now;
       return existing;
     }
   }
+  const category = input.category || 'promo';
   const created: PublishedArticle = {
     id: `art-${Date.now().toString(36)}`,
     title: input.title,
@@ -561,6 +593,8 @@ function saveArticle(input: ArticleInput): PublishedArticle {
     merchant: input.merchant,
     subId: input.subId || '',
     imageUrl: input.imageUrl || '',
+    category,
+    slug: ensureUniqueSlug(category, input.slug || slugify(input.title)),
     status: input.status,
     clicks: 0,
     createdAt: now,
@@ -687,6 +721,32 @@ export default {
       });
     }
 
+    // Sitemap + robots untuk Google: daftar semua artikel published dengan
+    // URL SEO-nya (/{category}/{slug}). Disajikan Worker sebelum ASSETS.
+    if (pathname === '/sitemap.xml' && request.method === 'GET') {
+      await loadArticlesFromKV(env);
+      const urls = publicArticles()
+        .map((a) => {
+          const lastmod = new Date(a.updatedAt).toISOString().slice(0, 10);
+          return `  <url><loc>https://xajian.online${articleUrl(a)}</loc><lastmod>${lastmod}</lastmod></url>`;
+        })
+        .join('\n');
+      const xml =
+        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+        `  <url><loc>https://xajian.online/</loc></url>\n${urls}\n</urlset>`;
+      return new Response(xml, {
+        status: 200,
+        headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
+      });
+    }
+
+    if (pathname === '/robots.txt' && request.method === 'GET') {
+      return new Response('User-agent: *\nAllow: /\nSitemap: https://xajian.online/sitemap.xml\n', {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
+      });
+    }
+
     if (!pathname.startsWith('/api/')) {
       if (env.ASSETS) {
         return env.ASSETS.fetch(request);
@@ -720,6 +780,20 @@ export default {
     if (pathname === '/api/articles' && request.method === 'GET') {
       await loadArticlesFromKV(env);
       return jsonResponse({ articles: publicArticles() });
+    }
+
+    // Satu artikel published berdasarkan URL SEO-nya: /api/articles/{category}/{slug}
+    if (pathname.startsWith('/api/articles/') && request.method === 'GET') {
+      const parts = pathname.split('/').filter(Boolean);
+      if (parts.length === 4) {
+        await loadArticlesFromKV(env);
+        const [, , category, slug] = parts;
+        const article = publicArticles().find(
+          (a) => (a.category || 'promo') === category && (a.slug || slugify(a.title)) === slug
+        );
+        if (!article) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
+        return jsonResponse({ article });
+      }
     }
 
     // Hitungan klik anonim pada tautan artikel (tanpa cookie, tanpa redirect)

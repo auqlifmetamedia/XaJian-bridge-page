@@ -20,6 +20,7 @@ import {
   validateArticleContent,
 } from '../utils/affiliateLink';
 import { trackGa4Event } from '../utils/ga4';
+import { articleUrl } from '../utils/slug';
 
 interface ContentStudioViewProps {
   adminToken: string;
@@ -65,6 +66,8 @@ export function ContentStudioView({
   const [artMerchant, setArtMerchant] = useState('');
   const [artSubId, setArtSubId] = useState('');
   const [artImageUrl, setArtImageUrl] = useState('');
+  const [artCategory, setArtCategory] = useState('');
+  const [artSlug, setArtSlug] = useState('');
   const [checklist, setChecklist] = useState<Record<string, boolean>>(EMPTY_CHECKLIST);
   const [publishErrors, setPublishErrors] = useState<string[]>([]);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
@@ -155,6 +158,8 @@ export function ContentStudioView({
     setArtMerchant('');
     setArtSubId('');
     setArtImageUrl('');
+    setArtCategory('');
+    setArtSlug('');
     setChecklist(EMPTY_CHECKLIST);
     setPublishErrors([]);
   };
@@ -174,6 +179,11 @@ export function ContentStudioView({
       // Gambar sampul (opsional, path situs mis. "/images/seindonesia-b1g1.jpg").
       // Dikosongkan = pertahankan gambar yang sudah ada saat edit.
       imageUrl: artImageUrl.trim() || undefined,
+      // URL SEO artikel: /{category}/{slug}. Kosong = kategori "promo" dan
+      // slug dibuat otomatis dari judul. Slug lama dipertahankan saat edit
+      // supaya URL yang sudah terindeks tidak berubah.
+      category: artCategory.trim() || undefined,
+      slug: artSlug.trim() || undefined,
       status,
       complianceConfirmed: checklistComplete,
     };
@@ -216,6 +226,8 @@ export function ContentStudioView({
     setArtMerchant(article.merchant);
     setArtSubId(article.subId || '');
     setArtImageUrl(article.imageUrl || '');
+    setArtCategory(article.category || 'promo');
+    setArtSlug(article.slug || '');
     setChecklist(EMPTY_CHECKLIST);
     setPublishErrors([]);
     setPublishNotice('Mengedit artikel. Centang ulang checklist kepatuhan sebelum publish kembali.');
@@ -598,6 +610,35 @@ export function ContentStudioView({
               )}
             </label>
 
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="font-semibold text-slate-700">Kategori URL (opsional)</span>
+                <input
+                  type="text"
+                  value={artCategory}
+                  onChange={(e) => setArtCategory(e.target.value)}
+                  placeholder="promo"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold text-slate-700">Slug URL (opsional)</span>
+                <input
+                  type="text"
+                  value={artSlug}
+                  onChange={(e) => setArtSlug(e.target.value)}
+                  placeholder="otomatis dari judul"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
+                />
+              </label>
+            </div>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              URL artikel: <span className="font-mono text-slate-700">xajian.online{articleUrl({ category: artCategory || 'promo', slug: artSlug || undefined, title: artTitle || 'judul-artikel' })}</span>
+              <br />
+              Dikosongkan berarti kategori &quot;promo&quot; dan slug dibuat dari judul. Slug yang
+              sudah terbit sebaiknya tidak diubah supaya URL yang sudah terindeks Google tetap jalan.
+            </p>
+
             <label className="block space-y-1">
               <span className="font-semibold text-slate-700">Sub-ID (opsional, untuk pencocokan laporan)</span>
               <input
@@ -710,6 +751,9 @@ export function ContentStudioView({
                       <span className="text-xs text-slate-500 tabular-nums">{article.clicks} klik</span>
                     </div>
                     <p className="mt-1 text-sm font-semibold text-slate-900 truncate">{article.title}</p>
+                    <p className="text-xs text-emerald-700 truncate font-mono">
+                      xajian.online{articleUrl(article)}
+                    </p>
                     <p className="text-xs text-slate-500 truncate font-mono">{article.affiliateUrl}</p>
                     {article.subId && (
                       <p className="text-xs text-slate-500 font-mono">Sub-ID: {article.subId}</p>

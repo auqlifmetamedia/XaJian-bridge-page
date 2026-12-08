@@ -23,6 +23,8 @@ import type {
 import { NonJsonApiError, safeFetchJson } from './utils/api';
 import { formatRupiah } from './utils/format';
 import { initGa4, trackGa4Event } from './utils/ga4';
+import { articleUrl, parseArticlePath, slugify } from './utils/slug';
+import { ArticleDetailView } from './components/ArticleDetailView';
 
 type AdminTab = 'analytics' | 'ads' | 'studio' | 'crm';
 
@@ -63,6 +65,10 @@ export default function App() {
   // Public consumer state
   const [publicPromos, setPublicPromos] = useState<PromoMenu[]>([]);
   const [publicArticles, setPublicArticles] = useState<PublishedArticle[]>([]);
+  // Rute artikel SEO: /{category}/{slug}. Null = beranda.
+  const [articleRoute, setArticleRoute] = useState<{ category: string; slug: string } | null>(() =>
+    typeof window === 'undefined' ? null : parseArticlePath(window.location.pathname)
+  );
   const [publicNotifications, setPublicNotifications] = useState<RealtimeNotification[]>([]);
   const [ga4MeasurementId, setGa4MeasurementId] = useState<string>(DEFAULT_GA4_MEASUREMENT_ID);
   const [apiBackendReady, setApiBackendReady] = useState<boolean>(false);
@@ -164,6 +170,39 @@ export default function App() {
   useEffect(() => {
     fetchPublicState();
   }, [fetchPublicState]);
+
+  // Tombol back/forward browser mengubah rute artikel.
+  useEffect(() => {
+    const onPopState = () => setArticleRoute(parseArticlePath(window.location.pathname));
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const routeArticle = useMemo(
+    () =>
+      articleRoute
+        ? publicArticles.find(
+            (a) =>
+              (a.category || 'promo') === articleRoute.category &&
+              (a.slug || slugify(a.title)) === articleRoute.slug
+          ) ?? null
+        : null,
+    [articleRoute, publicArticles]
+  );
+
+  const handleOpenArticle = useCallback((article: PublishedArticle) => {
+    const path = articleUrl(article);
+    window.history.pushState(null, '', path);
+    setArticleRoute(parseArticlePath(path));
+    window.scrollTo({ top: 0 });
+    trackGa4Event('article_open', { article_id: article.id });
+  }, []);
+
+  const handleBackFromArticle = useCallback(() => {
+    window.history.pushState(null, '', '/');
+    setArticleRoute(null);
+    window.scrollTo({ top: 0 });
+  }, []);
 
   useEffect(() => {
     if (showAdminArea && adminToken && !adminState) {
@@ -845,11 +884,29 @@ export default function App() {
               Muat Ulang Data
             </button>
           </div>
+        ) : articleRoute ? (
+          routeArticle ? (
+            <ArticleDetailView article={routeArticle} onBack={handleBackFromArticle} />
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center space-y-3">
+              <p className="text-sm font-semibold text-slate-800">Artikel tidak ditemukan.</p>
+              <p className="text-xs text-slate-500">
+                URL-nya mungkin salah, atau artikelnya sudah tidak dipublish lagi.
+              </p>
+              <button
+                type="button"
+                onClick={handleBackFromArticle}
+                className="rounded-lg bg-[#EE4D2D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#D73E1F]"
+              >
+                Kembali ke Beranda
+              </button>
+            </div>
+          )
         ) : (
           <>
             <PromoShowcaseView promos={publicPromos} onTrackClick={handleTrackClick} />
             <div className="mt-12">
-              <ArticlesSection articles={publicArticles} />
+              <ArticlesSection articles={publicArticles} onOpenArticle={handleOpenArticle} />
             </div>
 
             {/* Syarat & Ketentuan — penjelasan jujur tentang tautan (S&K Pasal 6.4) */}

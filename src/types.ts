@@ -42,6 +42,10 @@ export interface PublishedArticle {
   subId?: string;
   /** URL gambar sampul artikel (opsional). Hanya path relatif situs, mis. "/images/seindonesia-b1g1.jpg". */
   imageUrl?: string;
+  /** Kategori URL artikel, mis. "promo". URL publik: /{category}/{slug}. */
+  category?: string;
+  /** Slug URL artikel, mis. "seindonesia-buy-1-get-1". Stabil setelah dibuat. */
+  slug?: string;
   status: ArticleStatus;
   clicks: number;
   createdAt: string;
@@ -58,6 +62,10 @@ export interface ArticleInput {
   subId?: string;
   /** Kosong/undefined = jangan ubah gambar yang sudah ada (saat edit). */
   imageUrl?: string;
+  /** Kosong = "promo". */
+  category?: string;
+  /** Kosong = dibuat otomatis dari judul. */
+  slug?: string;
   status: ArticleStatus;
   complianceConfirmed: boolean;
 }

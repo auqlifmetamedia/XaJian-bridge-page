@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { INITIAL_PUBLIC_PROMOS } from './src/data/catalog.ts';
 import { SEINDONESIA_B1G1_JPG_BASE64 } from './src/data/articleImages.ts';
+import { articleUrl, slugify } from './src/utils/slug.ts';
 import type {
   AdCampaign,
   AdPlatform,
@@ -513,6 +514,15 @@ function validateArticleInput(body: unknown): { article: ArticleInput | null; er
       typeof raw.imageUrl === 'string' && raw.imageUrl.trim()
         ? raw.imageUrl.trim().slice(0, 200)
         : undefined,
+    // Kategori + slug URL SEO. Kosong = kategori "promo", slug dari judul.
+    category:
+      typeof raw.category === 'string' && raw.category.trim()
+        ? slugify(raw.category, 40)
+        : undefined,
+    slug:
+      typeof raw.slug === 'string' && raw.slug.trim()
+        ? slugify(raw.slug)
+        : undefined,
     status: raw.status === 'published' ? 'published' : 'draft',
     complianceConfirmed: raw.complianceConfirmed === true,
   };
@@ -524,6 +534,21 @@ function validateArticleInput(body: unknown): { article: ArticleInput | null; er
     errors.push('Checklist kepatuhan harus dicentang semua sebelum publish.');
   }
   return { article, errors };
+}
+
+/** Slug URL harus unik per kategori. Judul sama -> tambah "-2", "-3", dst. */
+function ensureUniqueSlug(category: string, baseSlug: string, excludeId?: string): string {
+  let slug = baseSlug;
+  let n = 2;
+  while (
+    state.articles.some(
+      (a) => a.id !== excludeId && (a.category || 'promo') === category && (a.slug || slugify(a.title)) === slug
+    )
+  ) {
+    slug = `${baseSlug}-${n}`;
+    n += 1;
+  }
+  return slug;
 }
 
 function saveArticle(input: ArticleInput): PublishedArticle {
@@ -538,11 +563,16 @@ function saveArticle(input: ArticleInput): PublishedArticle {
       existing.merchant = input.merchant;
       existing.subId = input.subId || '';
       if (input.imageUrl !== undefined) existing.imageUrl = input.imageUrl;
+      if (input.category !== undefined) existing.category = input.category;
+      if (input.slug !== undefined) {
+        existing.slug = ensureUniqueSlug(existing.category || 'promo', input.slug, existing.id);
+      }
       existing.status = input.status;
       existing.updatedAt = now;
       return existing;
     }
   }
+  const category = input.category || 'promo';
   const created: PublishedArticle = {
     id: `art-${Date.now().toString(36)}`,
     title: input.title,
@@ -552,6 +582,8 @@ function saveArticle(input: ArticleInput): PublishedArticle {
     merchant: input.merchant,
     subId: input.subId || '',
     imageUrl: input.imageUrl || '',
+    category,
+    slug: ensureUniqueSlug(category, input.slug || slugify(input.title)),
     status: input.status,
     clicks: 0,
     createdAt: now,
@@ -675,6 +707,37 @@ async function startServer() {
   // Artikel publik (hanya yang berstatus published)
   app.get('/api/articles', (_req: Request, res: Response) => {
     res.json({ articles: publicArticles() });
+  });
+
+  // Satu artikel published berdasarkan URL SEO-nya: /api/articles/{category}/{slug}
+  app.get('/api/articles/:category/:slug', (req: Request, res: Response) => {
+    const article = publicArticles().find(
+      (a) =>
+        (a.category || 'promo') === String(req.params.category) &&
+        (a.slug || slugify(a.title)) === String(req.params.slug)
+    );
+    if (!article) return res.status(404).json({ error: 'Artikel tidak ditemukan.' });
+    res.json({ article });
+  });
+
+  // Sitemap + robots untuk Google (cermin rute Worker di src/worker.ts).
+  app.get('/sitemap.xml', (_req: Request, res: Response) => {
+    const urls = publicArticles()
+      .map((a) => {
+        const lastmod = new Date(a.updatedAt).toISOString().slice(0, 10);
+        return `  <url><loc>https://xajian.online${articleUrl(a)}</loc><lastmod>${lastmod}</lastmod></url>`;
+      })
+      .join('\n');
+    const xml =
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      `  <url><loc>https://xajian.online/</loc></url>\n${urls}\n</urlset>`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.send(xml);
+  });
+
+  app.get('/robots.txt', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.send('User-agent: *\nAllow: /\nSitemap: https://xajian.online/sitemap.xml\n');
   });
 
   // Hitungan klik anonim pada tautan artikel (tanpa cookie, tanpa redirect)
