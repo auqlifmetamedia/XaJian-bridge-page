@@ -1,5 +1,5 @@
 import { DEFAULT_GA4_MEASUREMENT_ID } from './data/catalog.ts';
-import { BURGER_KING_BOSS_WHOPPER_JPG_BASE64, CHATIME_CHOCOLATE_JPG_BASE64, DOMINOS_BELI_1_GRATIS_1_JPG_BASE64, HOKBEN_IRODORI_BENTO_JPG_BASE64, JANJI_JIWA_BLOOMING_JPG_BASE64, KFC_DOOM_MENU_JPG_BASE64, KOPI_KENANGAN_CHEESECAKE_JPG_BASE64, MCDONALDS_PANAS_JPG_BASE64, MIE_GACOAN_JPG_BASE64, MIXUE_SUNDAE_JPG_BASE64, PIZZA_HUT_RAMEAN_JPG_BASE64, RICHEESE_SPICY_HONEY_BUTTER_JPG_BASE64, SEINDONESIA_B1G1_JPG_BASE64 } from './data/articleImages.ts';
+import { BURGER_KING_BOSS_WHOPPER_JPG_BASE64, CHATIME_CHOCOLATE_JPG_BASE64, DOMINOS_BELI_1_GRATIS_1_JPG_BASE64, GEPREK_BENSU_AYAM_GEPREK_JPG_BASE64, HOKBEN_IRODORI_BENTO_JPG_BASE64, JANJI_JIWA_BLOOMING_JPG_BASE64, KFC_DOOM_MENU_JPG_BASE64, KOPI_KENANGAN_CHEESECAKE_JPG_BASE64, MCDONALDS_PANAS_JPG_BASE64, MIE_GACOAN_JPG_BASE64, MIXUE_SUNDAE_JPG_BASE64, PIZZA_HUT_RAMEAN_JPG_BASE64, RICHEESE_SPICY_HONEY_BUTTER_JPG_BASE64, SEINDONESIA_B1G1_JPG_BASE64 } from './data/articleImages.ts';
 import type {
   AdCampaign,
   AdPlatform,
@@ -1006,6 +1006,16 @@ export default {
     }
     if (pathname === '/images/burger-king-boss-whopper.jpg' && request.method === 'GET') {
       const bytes = Uint8Array.from(atob(BURGER_KING_BOSS_WHOPPER_JPG_BASE64), (c) => c.charCodeAt(0));
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/jpeg',
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    }
+    if (pathname === '/images/geprek-bensu-ayam-geprek.jpg' && request.method === 'GET') {
+      const bytes = Uint8Array.from(atob(GEPREK_BENSU_AYAM_GEPREK_JPG_BASE64), (c) => c.charCodeAt(0));
       return new Response(bytes, {
         status: 200,
         headers: {
