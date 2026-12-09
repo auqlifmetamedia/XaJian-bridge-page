@@ -53,7 +53,7 @@ export interface Recommendation {
   /** Info singkat padat, mis. "Paket berdua, gratis 2 es teh". Opsional, maks. 200 karakter. */
   info?: string;
   category: RecommendationCategory;
-  /** Kota referensi, mis. "Jakarta Selatan". Teks bebas (jangkauan nasional). */
+  /** Kota referensi — OPSIONAL, boleh kosong. Resto di sini berskala nasional dan kartu tidak menampilkan kota/cabang. */
   city: string;
   mealSlot?: MealSlot;
   affiliateUrl: string;

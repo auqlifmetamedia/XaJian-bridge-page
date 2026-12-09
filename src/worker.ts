@@ -664,7 +664,9 @@ function validateRecommendationInput(body: unknown): {
   const errors: string[] = [];
   if (recommendation.merchant.length < 2) errors.push('Nama merchant minimal 2 karakter.');
   if (recommendation.menuName.length < 3) errors.push('Nama menu/promo minimal 3 karakter.');
-  if (recommendation.city.length < 2) errors.push('Kota referensi wajib diisi (mis. Jakarta Selatan).');
+  // Kota BOLEH kosong: resto di sini berskala nasional, kartu tidak
+  // menampilkan kota/cabang — aplikasi Shopee yang menunjukkan cabang
+  // terdekat saat tautan diklik.
   // Larangan merek + tautan e-commerce lain (S&K Pasal 2.7 & 7.2(e)) berlaku
   // juga untuk teks rekomendasi — bukan hanya artikel.
   for (const text of [recommendation.merchant, recommendation.menuName, recommendation.info || '']) {

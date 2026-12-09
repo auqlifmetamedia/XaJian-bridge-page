@@ -70,7 +70,7 @@ export function RecommendationsManager({
   const urlCheck = useMemo(() => validateAffiliateUrl(affiliateUrl), [affiliateUrl]);
   const checklistComplete = isChecklistComplete(checklist);
   const canPublish =
-    checklistComplete && urlCheck.ok && merchant.trim().length >= 2 && menuName.trim().length >= 3 && city.trim().length >= 2;
+    checklistComplete && urlCheck.ok && merchant.trim().length >= 2 && menuName.trim().length >= 3;
 
   const resetForm = () => {
     setEditingId(null);
@@ -288,13 +288,12 @@ export function RecommendationsManager({
                 </select>
               </label>
               <label className="block space-y-1">
-                <span className="font-semibold text-slate-700">Kota *</span>
+                <span className="font-semibold text-slate-700">Kota (opsional)</span>
                 <input
                   type="text"
-                  required
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  placeholder="Jakarta Selatan"
+                  placeholder="Kosongkan untuk resto nasional"
                   className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
                 />
               </label>
@@ -434,7 +433,8 @@ export function RecommendationsManager({
                       </span>
                       <span className="text-xs text-slate-500 tabular-nums">{rec.clicks} klik</span>
                       <span className="text-xs text-slate-500">
-                        {rec.category} · {rec.city}
+                        {rec.category}
+                        {rec.city ? ` · ${rec.city}` : ''}
                       </span>
                     </div>
                     <p className="mt-1 text-sm font-semibold text-slate-900 truncate">
