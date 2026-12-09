@@ -208,6 +208,9 @@ export function PromoShowcaseView({ recommendations }: PromoShowcaseViewProps) {
               <h1 className="text-3xl sm:text-4xl lg:text-[44px] font-extrabold tracking-tight leading-[1.12] [text-wrap:balance]">
                 Makan Enak, Tetap Hemat
               </h1>
+              <p className="text-lg sm:text-xl font-bold text-white leading-snug">
+                Pesan Sekarang, langsung diantar.
+              </p>
               <p className="text-sm sm:text-base text-white/90 leading-relaxed max-w-xl">
                 Rekomendasi menu dari resto nasional — Mie Gacoan, KFC, McDonald&apos;s, dan
                 lainnya, dipilih untukmu setiap hari. Harga, promo, dan ketersediaan dapat
