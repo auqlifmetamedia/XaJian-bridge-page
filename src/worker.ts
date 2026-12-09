@@ -1,5 +1,5 @@
 import { DEFAULT_GA4_MEASUREMENT_ID, INITIAL_PUBLIC_PROMOS } from './data/catalog.ts';
-import { HOKBEN_IRODORI_BENTO_JPG_BASE64, KFC_DOOM_MENU_JPG_BASE64, KOPI_KENANGAN_CHEESECAKE_JPG_BASE64, MCDONALDS_PANAS_JPG_BASE64, MIE_GACOAN_JPG_BASE64, MIXUE_SUNDAE_JPG_BASE64, PIZZA_HUT_RAMEAN_JPG_BASE64, SEINDONESIA_B1G1_JPG_BASE64 } from './data/articleImages.ts';
+import { HOKBEN_IRODORI_BENTO_JPG_BASE64, KFC_DOOM_MENU_JPG_BASE64, KOPI_KENANGAN_CHEESECAKE_JPG_BASE64, MCDONALDS_PANAS_JPG_BASE64, MIE_GACOAN_JPG_BASE64, MIXUE_SUNDAE_JPG_BASE64, PIZZA_HUT_RAMEAN_JPG_BASE64, RICHEESE_SPICY_HONEY_BUTTER_JPG_BASE64, SEINDONESIA_B1G1_JPG_BASE64 } from './data/articleImages.ts';
 import type {
   AdCampaign,
   AdPlatform,
@@ -917,11 +917,11 @@ export default {
 
     // Gambar sampul artikel (disematkan base64 di src/data/articleImages.ts).
     // Disajikan langsung Worker sebelum ASSETS, karena file ini bukan aset
-    // statis di dist/. Delapan gambar saat ini: promo SeIndonesia B1G1,
+    // statis di dist/. Sembilan gambar saat ini: promo SeIndonesia B1G1,
     // rekomendasi Mie Gacoan, KFC Doom Menu, McDonald's PaNas, Kopi Kenangan
-    // Cheesecake Berrylicious, HokBen Irodori Bento, Mixue Sundae, dan Pizza
-    // Hut Ramean (semuanya hasil crop kiriman Anes, strip QR/listing
-    // aplikasi dipotong).
+    // Cheesecake Berrylicious, HokBen Irodori Bento, Mixue Sundae, Pizza Hut
+    // Ramean, dan Richeese Factory Spicy Honey Butter (semuanya hasil crop
+    // kiriman Anes, strip QR/listing aplikasi dipotong).
     if (pathname === '/images/seindonesia-b1g1.jpg' && request.method === 'GET') {
       const bytes = Uint8Array.from(atob(SEINDONESIA_B1G1_JPG_BASE64), (c) => c.charCodeAt(0));
       return new Response(bytes, {
@@ -994,6 +994,16 @@ export default {
     }
     if (pathname === '/images/pizza-hut-ramean.jpg' && request.method === 'GET') {
       const bytes = Uint8Array.from(atob(PIZZA_HUT_RAMEAN_JPG_BASE64), (c) => c.charCodeAt(0));
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/jpeg',
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    }
+    if (pathname === '/images/richeese-spicy-honey-butter.jpg' && request.method === 'GET') {
+      const bytes = Uint8Array.from(atob(RICHEESE_SPICY_HONEY_BUTTER_JPG_BASE64), (c) => c.charCodeAt(0));
       return new Response(bytes, {
         status: 200,
         headers: {
