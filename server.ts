@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 
-import { BURGER_KING_BOSS_WHOPPER_JPG_BASE64, CHATIME_CHOCOLATE_JPG_BASE64, DOMINOS_BELI_1_GRATIS_1_JPG_BASE64, GEPREK_BENSU_AYAM_GEPREK_JPG_BASE64, HOKBEN_IRODORI_BENTO_JPG_BASE64, JANJI_JIWA_BLOOMING_JPG_BASE64, KFC_DOOM_MENU_JPG_BASE64, KOPI_KENANGAN_CHEESECAKE_JPG_BASE64, MCDONALDS_PANAS_JPG_BASE64, MIE_GACOAN_JPG_BASE64, MIXUE_SUNDAE_JPG_BASE64, PIZZA_HUT_RAMEAN_JPG_BASE64, RICHEESE_SPICY_HONEY_BUTTER_JPG_BASE64, SEINDONESIA_B1G1_JPG_BASE64, SOLARIA_NASI_AYAM_KATSU_JPG_BASE64 } from './src/data/articleImages.ts';
+import { BURGER_KING_BOSS_WHOPPER_JPG_BASE64, CHATIME_CHOCOLATE_JPG_BASE64, DOMINOS_BELI_1_GRATIS_1_JPG_BASE64, GEPREK_BENSU_AYAM_GEPREK_JPG_BASE64, HOKBEN_IRODORI_BENTO_JPG_BASE64, JANJI_JIWA_BLOOMING_JPG_BASE64, KFC_DOOM_MENU_JPG_BASE64, KOPI_KENANGAN_CHEESECAKE_JPG_BASE64, MCDONALDS_PANAS_JPG_BASE64, MIE_GACOAN_JPG_BASE64, MIXUE_SUNDAE_JPG_BASE64, PIZZA_HUT_RAMEAN_JPG_BASE64, RICHEESE_SPICY_HONEY_BUTTER_JPG_BASE64, SEINDONESIA_B1G1_JPG_BASE64, SOLARIA_NASI_AYAM_KATSU_JPG_BASE64, YOSHINOYA_BEEF_YAKINIKU_JPG_BASE64 } from './src/data/articleImages.ts';
 import { articleUrl, slugify } from './src/utils/slug.ts';
 import type {
   AdCampaign,
@@ -764,6 +764,12 @@ async function startServer() {
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.send(Buffer.from(SOLARIA_NASI_AYAM_KATSU_JPG_BASE64, 'base64'));
+  });
+
+  app.get('/images/yoshinoya-beef-yakiniku.jpg', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(Buffer.from(YOSHINOYA_BEEF_YAKINIKU_JPG_BASE64, 'base64'));
   });
 
   // SSE endpoint for real-time notifications
