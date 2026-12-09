@@ -1266,20 +1266,21 @@ async function startServer() {
   // AI Daily Menu Curation via Gemini
   app.post('/api/ai/curate-daily-menu', async (req: Request, res: Response) => {
     try {
-      const { city = 'Semua Kota', focus = 'Hemat & Viral' } = req.body as { city?: string; focus?: string };
+      const { focus = 'Hemat & Viral' } = req.body as { city?: string; focus?: string };
       const ai = getGeminiClient();
 
+      const publishedRecs = state.recommendations.filter((r) => r.status === 'published');
       const prompt = `Kamu adalah kurator kuliner Indonesia.
 Berdasarkan daftar menu rekomendasi yang tersedia: ${JSON.stringify(
-        state.promos.map((p) => ({
+        publishedRecs.map((p) => ({
           id: p.id,
           merchant: p.merchant,
           menuName: p.menuName,
-          city: p.city,
+          category: p.category,
           mealSlot: p.mealSlot,
         }))
       )}.
-Buat ringkasan kurasi otomatis menu rekomendasi harian untuk pasar lokal Indonesia (kota fokus: ${city}, tema: ${focus}) agar pembaca mudah memilih menu. Gunakan Bahasa Indonesia yang ramah dan menggugah selera. Aturan: jangan menulis harga, diskon, kode voucher, jumlah terjual, atau klaim promo apa pun; jangan menyebut merek ShopeeFood; jangan memakai kata Affiliate.`;
+Buat ringkasan kurasi otomatis menu rekomendasi harian untuk pasar Indonesia (tema: ${focus}) agar pembaca mudah memilih menu. Gunakan Bahasa Indonesia yang ramah dan menggugah selera. Aturan: jangan menulis harga, diskon, kode voucher, jumlah terjual, atau klaim promo apa pun; jangan menyebut merek ShopeeFood; jangan memakai kata Affiliate.`;
 
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',

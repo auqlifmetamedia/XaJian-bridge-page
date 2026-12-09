@@ -1246,9 +1246,10 @@ export default {
     if (pathname === '/api/ai/curate-daily-menu' && request.method === 'POST') {
       try {
         const body = (await request.json().catch(() => ({}))) as { city?: string; focus?: string };
+        const publishedRecs = state.recommendations.filter((r) => r.status === 'published');
         const prompt = `Kamu adalah kurator kuliner Indonesia.
-Daftar menu rekomendasi: ${JSON.stringify(state.promos.map((p) => ({ id: p.id, merchant: p.merchant, menuName: p.menuName, mealSlot: p.mealSlot, city: p.city })))}.
-Kota fokus: ${body.city || 'Semua Kota'}, Tema: ${body.focus || 'Hemat & Viral'}.
+Daftar menu rekomendasi: ${JSON.stringify(publishedRecs.map((p) => ({ id: p.id, merchant: p.merchant, menuName: p.menuName, mealSlot: p.mealSlot, category: p.category })))}.
+Tema: ${body.focus || 'Hemat & Viral'}.
 Aturan: jangan menulis harga, diskon, kode voucher, jumlah terjual, atau klaim promo apa pun — harga & promo hanya bisa dicek di aplikasi Shopee. Jangan menyebut merek ShopeeFood dan jangan memakai kata Affiliate.
 Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlot":"Sarapan","menuId":"...","pitchCopy":"...","bestPostingHourWib":"07.30 WIB"}]}`;
         const { text } = await callGeminiRest(env, prompt, false);

@@ -9,7 +9,7 @@ import { CrmIntegrationsView } from './components/CrmIntegrationsView';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { PromoShowcaseView } from './components/PromoShowcaseView';
 import { XaJianLogo } from './components/XaJianLogo';
-import { DEFAULT_GA4_MEASUREMENT_ID, INITIAL_PUBLIC_PROMOS } from './data/catalog';
+import { DEFAULT_GA4_MEASUREMENT_ID } from './data/catalog';
 import type {
   AdPlatform,
   AiBidRecommendation,
@@ -27,14 +27,13 @@ import { formatRupiah } from './utils/format';
 import { initGa4, trackGa4Event } from './utils/ga4';
 import { articleUrl, parseArticlePath, slugify } from './utils/slug';
 import { ArticleDetailView } from './components/ArticleDetailView';
-import { RecommendationsSection } from './components/RecommendationsSection';
 
 type AdminTab = 'analytics' | 'ads' | 'studio' | 'crm';
 
 const FRONT_NAV_LINKS = [
   { href: '#beranda', label: 'Beranda' },
   { href: '#perbandingan-promo', label: 'Promo Spesial' },
-  { href: '#rekomendasi', label: 'Rekomendasi' },
+  { href: '#rekomendasi-harian', label: 'Rekomendasi' },
   { href: '#artikel', label: 'Artikel' },
   { href: '#cara-pesan', label: 'Cara Pesan' },
   { href: '#syarat-ketentuan', label: 'Syarat & Ketentuan' },
@@ -66,7 +65,6 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Public consumer state
-  const [publicPromos, setPublicPromos] = useState<PromoMenu[]>([]);
   const [publicArticles, setPublicArticles] = useState<PublishedArticle[]>([]);
   const [publicRecommendations, setPublicRecommendations] = useState<Recommendation[]>([]);
   // Rute artikel SEO: /{category}/{slug}. Null = beranda.
@@ -100,18 +98,16 @@ export default function App() {
   }, []);
 
   const fetchPublicState = useCallback(async () => {
+    // Notifikasi + GA4 dari /api/state. Menu demo TIDAK lagi dipakai di
+    // beranda — daftar menu hanya berasal dari rekomendasi asli (di bawah).
     try {
       const { ok, data } = await safeFetchJson<{
-        promos?: PromoMenu[];
         notifications?: RealtimeNotification[];
         ga4MeasurementId?: string;
       }>('/api/state');
 
-      if (!ok || !Array.isArray(data.promos) || data.promos.length === 0) {
-        throw new NonJsonApiError('Data API tidak tersedia', 404);
-      }
+      if (!ok) throw new NonJsonApiError('Data API tidak tersedia', 404);
 
-      setPublicPromos(data.promos);
       setPublicNotifications(data.notifications || []);
       const resolvedGa = data.ga4MeasurementId || DEFAULT_GA4_MEASUREMENT_ID;
       setGa4MeasurementId(resolvedGa);
@@ -119,16 +115,11 @@ export default function App() {
       setApiBackendReady(true);
       setLoadError(null);
     } catch {
-      // Fallback statis yang aman: hanya rekomendasi menu jujur (tanpa harga,
-      // diskon, voucher, atau tautan karangan) dan tanpa notifikasi karangan.
-      setPublicPromos(INITIAL_PUBLIC_PROMOS);
       setPublicNotifications([]);
       setGa4MeasurementId(DEFAULT_GA4_MEASUREMENT_ID);
       initGa4(DEFAULT_GA4_MEASUREMENT_ID);
       setApiBackendReady(false);
       setLoadError(null);
-    } finally {
-      setLoading(false);
     }
 
     // Artikel publik (hanya yang berstatus published). Gagal = daftar kosong,
@@ -142,15 +133,23 @@ export default function App() {
       setPublicArticles([]);
     }
 
-    // Rekomendasi & promo terbaru publik (hanya yang berstatus published).
+    // Rekomendasi asli publik (hanya yang berstatus published) — SATU-SATUNYA
+    // sumber menu di beranda. Gagal/kosong = tampilkan kotak error + tombol
+    // muat ulang, bukan menu demo karangan.
+    let recsOk = false;
     try {
       const { ok, data } = await safeFetchJson<{ recommendations?: Recommendation[] }>('/api/recommendations');
       if (ok && Array.isArray(data.recommendations)) {
         setPublicRecommendations(data.recommendations);
+        recsOk = data.recommendations.length > 0;
       }
     } catch {
       setPublicRecommendations([]);
     }
+    if (!recsOk) {
+      setLoadError('Data rekomendasi tidak tersedia.');
+    }
+    setLoading(false);
   }, []);
 
   const fetchAdminState = useCallback(
@@ -325,22 +324,6 @@ export default function App() {
    * konversi/komisi. Atribusi ditangani oleh Shopee saat pengunjung mengklik
    * tautan asli secara sukarela.
    */
-  const handleTrackClick = async (menuId: string, platform: AdPlatform, subId?: string) => {
-    const fallbackSubId = subId || `${platform}_direct`;
-    try {
-      const { ok } = await safeFetchJson('/api/track-click', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ menuId, platform, subId: fallbackSubId }),
-      });
-      if (ok && adminToken) {
-        await fetchAdminState(adminToken);
-      }
-    } catch {
-      // Gagal tercatat bukan masalah — tidak ada fallback cookie.
-    }
-  };
-
   const handleMarkAllRead = async () => {
     try {
       const headers: HeadersInit = adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
@@ -653,7 +636,6 @@ export default function App() {
     }
     if (data.promos) {
       setAdminState((prev) => (prev ? { ...prev, promos: data.promos! } : prev));
-      setPublicPromos(data.promos);
     }
   };
 
@@ -1026,7 +1008,7 @@ export default function App() {
               <div className="h-64 rounded-xl bg-slate-200/70 animate-pulse" />
             </div>
           </div>
-        ) : loadError || publicPromos.length === 0 ? (
+        ) : loadError || publicRecommendations.length === 0 ? (
           <div className="rounded-xl border border-red-200 bg-white p-8 text-center space-y-3">
             <p className="text-sm font-semibold text-red-700">{loadError || 'Data tidak tersedia.'}</p>
             <button
@@ -1057,10 +1039,7 @@ export default function App() {
           )
         ) : (
           <>
-            <PromoShowcaseView promos={publicPromos} onTrackClick={handleTrackClick} />
-            <div className="mt-12">
-              <RecommendationsSection recommendations={publicRecommendations} />
-            </div>
+            <PromoShowcaseView recommendations={publicRecommendations} />
             <div className="mt-12">
               <ArticlesSection articles={publicArticles} onOpenArticle={handleOpenArticle} />
             </div>
