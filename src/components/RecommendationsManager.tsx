@@ -340,6 +340,17 @@ export function RecommendationsManager({
                 className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
               />
             </label>
+
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">URL Gambar (opsional)</span>
+              <input
+                type="text"
+                value={imageUrl}
+                onChange={(e) => setImageUrl(e.target.value)}
+                placeholder="Contoh: /images/mie-gacoan.jpg"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
+              />
+            </label>
           </div>
 
           <div className="space-y-4">
