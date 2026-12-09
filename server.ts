@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { INITIAL_PUBLIC_PROMOS } from './src/data/catalog.ts';
-import { KFC_DOOM_MENU_JPG_BASE64, MCDONALDS_PANAS_JPG_BASE64, MIE_GACOAN_JPG_BASE64, SEINDONESIA_B1G1_JPG_BASE64 } from './src/data/articleImages.ts';
+import { KFC_DOOM_MENU_JPG_BASE64, KOPI_KENANGAN_CHEESECAKE_JPG_BASE64, MCDONALDS_PANAS_JPG_BASE64, MIE_GACOAN_JPG_BASE64, SEINDONESIA_B1G1_JPG_BASE64 } from './src/data/articleImages.ts';
 import { articleUrl, slugify } from './src/utils/slug.ts';
 import type {
   AdCampaign,
@@ -746,6 +746,11 @@ async function startServer() {
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.send(Buffer.from(MCDONALDS_PANAS_JPG_BASE64, 'base64'));
+  });
+  app.get('/images/kopi-kenangan-cheesecake.jpg', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(Buffer.from(KOPI_KENANGAN_CHEESECAKE_JPG_BASE64, 'base64'));
   });
 
   // SSE endpoint for real-time notifications
