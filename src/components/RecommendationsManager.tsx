@@ -509,6 +509,7 @@ export function RecommendationsManager({
       </section>
 
       {/* --- Tautan untuk kartu promo showcase --- */}
+      {promos.length > 0 && (
       <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="border-b border-slate-200 px-6 py-4">
           <h2 className="text-lg font-bold text-slate-900">Tautan Asli untuk Promo Showcase</h2>
@@ -554,6 +555,7 @@ export function RecommendationsManager({
           <div className="border-t border-slate-200 px-6 py-3 text-xs text-slate-700">{promoLinkNotice}</div>
         )}
       </section>
+      )}
     </div>
   );
 }

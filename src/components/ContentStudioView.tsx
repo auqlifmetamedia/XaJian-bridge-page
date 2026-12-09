@@ -556,7 +556,7 @@ export function ContentStudioView({
                 type="text"
                 value={artMerchant}
                 onChange={(e) => setArtMerchant(e.target.value)}
-                placeholder="Contoh: Ayam Geprek Bensu Kemang"
+                placeholder="Contoh: Mie Gacoan"
                 className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 focus:border-[#EE4D2D] focus:bg-white focus:outline-none"
               />
             </label>

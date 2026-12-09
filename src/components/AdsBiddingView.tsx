@@ -95,7 +95,7 @@ export function AdsBiddingView({
     setCreatingLink(true);
     try {
       const created = await onCreateOptimizedLink({
-        menuId: selectedMenuId || promos[0].id,
+        menuId: selectedMenuId || promos[0]?.id || '',
         platform: linkPlatform,
         campaignTag,
         subId,

@@ -4,7 +4,7 @@ import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
-import { INITIAL_PUBLIC_PROMOS } from './src/data/catalog.ts';
+
 import { CHATIME_CHOCOLATE_JPG_BASE64, DOMINOS_BELI_1_GRATIS_1_JPG_BASE64, HOKBEN_IRODORI_BENTO_JPG_BASE64, JANJI_JIWA_BLOOMING_JPG_BASE64, KFC_DOOM_MENU_JPG_BASE64, KOPI_KENANGAN_CHEESECAKE_JPG_BASE64, MCDONALDS_PANAS_JPG_BASE64, MIE_GACOAN_JPG_BASE64, MIXUE_SUNDAE_JPG_BASE64, PIZZA_HUT_RAMEAN_JPG_BASE64, RICHEESE_SPICY_HONEY_BUTTER_JPG_BASE64, SEINDONESIA_B1G1_JPG_BASE64 } from './src/data/articleImages.ts';
 import { articleUrl, slugify } from './src/utils/slug.ts';
 import type {
@@ -189,7 +189,7 @@ function escapeHtml(raw: string): string {
 
 // Rekomendasi menu publik — data jujur dari katalog bersama (tanpa harga,
 // diskon, voucher, rating, atau tautan karangan). Lihat src/data/catalog.ts.
-const initialPromos: PromoMenu[] = INITIAL_PUBLIC_PROMOS;
+const initialPromos: PromoMenu[] = [];
 
 const initialCampaigns: AdCampaign[] = [
   {
@@ -248,64 +248,9 @@ const initialCampaigns: AdCampaign[] = [
   },
 ];
 
-const initialClicks: ClickEvent[] = [
-  {
-    id: 'clk-901',
-    timestamp: new Date(Date.now() - 4 * 60 * 1000).toISOString(),
-    menuId: 'sf-geprek-01',
-    menuName: 'Paket Geprek Sambal Bawang + Es Teh Manis',
-    merchant: 'Ayam Geprek Bensu Kemang',
-    platform: 'tiktok_ads',
-    campaignName: 'TikTok UGC — Makan Siang Hemat',
-    subId: 'tt_ugc_lunch',
-    city: 'Jakarta Selatan',
-    converted: false,
-    orderValue: 0,
-    commissionEarned: 0,
-  },
-  {
-    id: 'clk-902',
-    timestamp: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
-    menuId: 'sf-kopi-02',
-    menuName: '2x Es Kopi Susu Mantan (Gula Aren)',
-    merchant: 'Kopi Kenangan Senopati',
-    platform: 'facebook_ads',
-    campaignName: 'Facebook & IG Reels — Kopi Gula Aren',
-    subId: 'fb_reels_kopi',
-    city: 'Jakarta Selatan',
-    converted: false,
-    orderValue: 0,
-    commissionEarned: 0,
-  },
-  {
-    id: 'clk-903',
-    timestamp: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
-    menuId: 'sf-mie-03',
-    menuName: 'Mie Hompimpa Level 3 + Udang Keju + Pangsit',
-    merchant: 'Mie Gacoan Dago',
-    platform: 'google_ads',
-    campaignName: 'Google Search — Promo Kuliner Hari Ini',
-    subId: 'gs_voucher_intent',
-    city: 'Bandung',
-    converted: false,
-    orderValue: 0,
-    commissionEarned: 0,
-  },
-  {
-    id: 'clk-904',
-    timestamp: new Date(Date.now() - 41 * 60 * 1000).toISOString(),
-    menuId: 'sf-martabak-04',
-    menuName: 'Martabak Manis Cokelat Keju Susu Loyang Sedang',
-    merchant: 'Martabak Pecenongan 78',
-    platform: 'tiktok_ads',
-    campaignName: 'TikTok UGC Viral Makan Siang Hemat 45%',
-    subId: 'tt_malam_martabak',
-    city: 'Surabaya',
-    converted: false,
-    orderValue: 0,
-    commissionEarned: 0,
-  },
-];
+const initialClicks: ClickEvent[] = [];
+// Log klik demo dihapus bersama katalog demo — klik asli tercatat
+// otomatis saat pengunjung mengklik tautan rekomendasi.
 
 const initialOptimizedLinks: OptimizedLink[] = [];
 // Tautan teroptimasi hanya dibuat admin dari tautan Shopee asli (lihat /api/links/optimize).
@@ -465,7 +410,20 @@ function recordAnonymousClick(params: {
   campaignName?: string;
   city?: string;
 }) {
-  const promo = state.promos.find((p) => p.id === params.menuId) ?? state.promos[0];
+  // Katalog demo dihapus: cari menu di rekomendasi asli; kalau tidak ada,
+  // catat klik dengan id yang dikirim (tanpa mengarang merchant/menu).
+  const found =
+    state.promos.find((p) => p.id === params.menuId) ??
+    state.recommendations.find((r) => r.id === params.menuId);
+  const promo = found
+    ? {
+        id: found.id,
+        menuName: found.menuName,
+        merchant: found.merchant,
+        subIdDefault: 'subIdDefault' in found ? found.subIdDefault : found.subId,
+        city: found.city || '',
+      }
+    : { id: params.menuId, menuName: '', merchant: '', subIdDefault: undefined as string | undefined, city: '' };
   const now = new Date();
 
   const clickEvent: ClickEvent = {
@@ -480,7 +438,7 @@ function recordAnonymousClick(params: {
       (params.platform === 'organic'
         ? 'Etalase Organik Xajian'
         : `Kampanye ${params.platform.replace('_ads', '').toUpperCase()} Ads`),
-    subId: params.subId || promo.subIdDefault,
+    subId: params.subId || promo.subIdDefault || '',
     city: params.city || promo.city,
     converted: false,
     orderValue: 0,
@@ -1093,7 +1051,7 @@ async function startServer() {
   // Pencatatan klik anonim saja (S&K Pasal 6.4): tanpa cookie, tanpa redirect,
   // tanpa simulasi konversi/komisi.
   app.post('/api/track-click', (req: Request, res: Response) => {
-    const { menuId = 'sf-geprek-01', platform = 'organic', subId, campaignName, city } = req.body as {
+    const { menuId = '', platform = 'organic', subId, campaignName, city } = req.body as {
       menuId?: string;
       platform?: AdPlatform;
       subId?: string;
@@ -1114,7 +1072,9 @@ async function startServer() {
     const link = state.optimizedLinks.find((l) => l.slug === slug);
 
     const promo = link
-      ? state.promos.find((p) => p.merchant === link.merchant) || state.promos[0]
+      ? state.promos.find((p) => p.merchant === link.merchant) ||
+        state.recommendations.find((r) => r.merchant === link.merchant) ||
+        state.promos[0]
       : state.promos[0];
 
     if (link) {
@@ -1122,7 +1082,7 @@ async function startServer() {
     }
 
     recordAnonymousClick({
-      menuId: promo.id,
+      menuId: promo?.id || slug,
       platform: link ? link.platform : utmSource,
       subId,
       campaignName: link ? link.campaignTag : 'Shortlink Redirect',
@@ -1168,7 +1128,11 @@ async function startServer() {
   // voucher, transaksi, atau komisi — semua itu data karangan.
   app.post('/api/notifications/simulate', requireAdmin, (req: Request, res: Response) => {
     const { platform = 'tiktok_ads' } = req.body as { platform?: AdPlatform };
-    const randomPromo = state.promos[Math.floor(Math.random() * state.promos.length)];
+    const pool = state.recommendations.filter((r) => r.status === 'published');
+    const randomPromo = pool[Math.floor(Math.random() * pool.length)];
+    if (!randomPromo) {
+      return res.status(400).json({ error: 'Tidak ada rekomendasi untuk disimulasikan.' });
+    }
     const { clickEvent } = recordAnonymousClick({
       menuId: randomPromo.id,
       platform,
@@ -1200,7 +1164,11 @@ async function startServer() {
         .json({ error: 'Tautan tujuan harus tautan Shopee asli dari aplikasi Shopee (shopee.co.id / shope.ee).' });
     }
 
-    const promo = state.promos.find((p) => p.id === menuId) || state.promos[0];
+    const promo =
+      state.promos.find((p) => p.id === menuId) || state.recommendations.find((r) => r.id === menuId);
+    if (!promo) {
+      return res.status(400).json({ error: 'Tidak ada menu untuk dioptimasi.' });
+    }
     const cleanTag = (campaignTag || 'promo_harian').toLowerCase().replace(/[^a-z0-9_]+/g, '_');
     const cleanSub = (subId || `${platform.split('_')[0]}_${promo.id.slice(3, 9)}`).toLowerCase().replace(/[^a-z0-9_]+/g, '_');
     const slug = `${platform.split('_')[0]}-${promo.id.slice(3, 9)}-${Date.now().toString().slice(-4)}`;
@@ -1332,7 +1300,12 @@ Buat ringkasan kurasi otomatis menu rekomendasi harian untuk pasar Indonesia (te
         promoMenuId?: string;
       };
 
-      const selectedPromo = state.promos.find((p) => p.id === promoMenuId) || state.promos[0];
+      const selectedPromo =
+        state.promos.find((p) => p.id === promoMenuId) ||
+        state.recommendations.find((r) => r.id === promoMenuId);
+      const merchantLine = selectedPromo
+        ? `${selectedPromo.merchant} — ${selectedPromo.menuName}`
+        : 'Indonesia';
       const ai = getGeminiClient();
 
       const prompt = `Lakukan pencarian tren kuliner & promo makanan minuman terbaru di Indonesia saat ini melalui Google Search, lalu buat paket konten kuliner untuk pasar Indonesia. Aturan: jangan menulis harga, diskon, kode voucher, jumlah terjual, atau klaim promo apa pun; jangan menyebut merek ShopeeFood; jangan memakai kata Affiliate. Tulis ajakan yang jujur, mis. 'cek promo hari ini di Shopee'.
@@ -1341,7 +1314,7 @@ Konteks Kampanye:
 - Topik / Fokus: ${topic}
 - Platform Iklan Utama: ${targetPlatform}
 - Wilayah Target: ${city}
-- Merchant Unggulan: ${selectedPromo.merchant} — ${selectedPromo.menuName}
+- Merchant Unggulan: ${merchantLine}
 
 Kembalikan HANYA JSON valid (tanpa teks tambahan di luar JSON) dengan struktur persis berikut:
 {
