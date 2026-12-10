@@ -360,8 +360,8 @@ export function PromoShowcaseView({ recommendations }: PromoShowcaseViewProps) {
           >
             {!imgErrors['hero'] ? (
               <img
-                src="/src/assets/images/hero_indonesian_feast_1796608566755.jpg"
-                alt="Hidangan kuliner populer Indonesia"
+                src="/images/mie-gacoan-hero.jpg"
+                alt="Promo Mie Gacoan — Diskon Spesial hingga 50%"
                 referrerPolicy="no-referrer"
                 onError={() => setImgErrors((prev) => ({ ...prev, hero: true }))}
                 className="h-full w-full object-cover lg:h-full transition-transform duration-500 group-hover:scale-105"
