@@ -106,7 +106,7 @@ const ORDER_STEPS = [
     step: 3,
     title: 'Cek Harga & Promo di Aplikasi',
     desc: 'Harga, promo, dan ketersediaan dapat berubah — semuanya dicek langsung di aplikasi Shopee.',
-    highlight: 'Cek promo hari ini di Shopee',
+    highlight: 'Cek promo hari ini',
   },
   {
     step: 4,
@@ -320,7 +320,7 @@ export function PromoShowcaseView({ recommendations }: PromoShowcaseViewProps) {
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-6 py-3 text-sm font-bold text-[#EE4D2D] hover:bg-orange-50 transition-colors whitespace-nowrap shrink-0 shadow-sm"
                 >
                   <ShoppingBag className="h-4 w-4" />
-                  <span>Cek promo hari ini di Shopee</span>
+                  <span>Cek promo hari ini</span>
                 </a>
                 <a
                   href="#artikel"
@@ -670,7 +670,7 @@ export function PromoShowcaseView({ recommendations }: PromoShowcaseViewProps) {
                     className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#EE4D2D] px-3 py-2.5 text-xs font-bold text-white hover:bg-[#D73E1F] transition-colors whitespace-nowrap shrink-0"
                   >
                     <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
-                    <span>Cek promo hari ini di Shopee</span>
+                    <span>Cek promo hari ini</span>
                   </button>
                 </div>
               </article>
@@ -924,7 +924,7 @@ export function PromoShowcaseView({ recommendations }: PromoShowcaseViewProps) {
                 className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#EE4D2D] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#D73E1F] transition-colors shadow-sm"
               >
                 <ShoppingBag className="h-4 w-4" />
-                <span>Cek promo hari ini di Shopee</span>
+                <span>Cek promo hari ini</span>
               </button>
 
               <button

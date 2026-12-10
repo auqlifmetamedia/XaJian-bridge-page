@@ -36,7 +36,7 @@ export const OTHER_ECOMMERCE_HOSTS = [
 // Kata/nama yang tidak boleh muncul di teks yang terlihat pengguna (Pasal 2.7
 // + aturan Anes yang lebih ketat): nama/merek ShopeeFood dan kata "Affiliate".
 // Kata "Shopee" sendiri tetap boleh dipakai pada konteks netral yang diizinkan
-// (mis. "Cek promo hari ini di Shopee", disclosure footer), bukan sebagai merek.
+// (mis. "Cek promo hari ini", disclosure footer), bukan sebagai merek.
 export const FORBIDDEN_TEXT_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /shopee\s*food/i, label: 'nama "ShopeeFood"' },
   { pattern: /affiliate/i, label: 'kata "Affiliate"' },

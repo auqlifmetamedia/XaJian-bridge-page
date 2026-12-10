@@ -116,7 +116,7 @@ export function RecommendationsSection({ recommendations }: RecommendationsSecti
                   className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#EE4D2D] px-3 py-2.5 text-xs font-bold text-white hover:bg-[#D73E1F] transition-colors whitespace-nowrap shrink-0"
                 >
                   <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
-                  <span>Cek promo hari ini di Shopee</span>
+                  <span>Cek promo hari ini</span>
                 </button>
               </div>
             </article>
@@ -200,7 +200,7 @@ export function RecommendationsSection({ recommendations }: RecommendationsSecti
                 className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#EE4D2D] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#D73E1F] transition-colors shadow-sm"
               >
                 <ShoppingBag className="h-4 w-4" />
-                <span>Cek promo hari ini di Shopee</span>
+                <span>Cek promo hari ini</span>
               </button>
             </div>
           </div>
