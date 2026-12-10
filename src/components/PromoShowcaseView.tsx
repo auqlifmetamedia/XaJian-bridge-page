@@ -36,6 +36,30 @@ const CATEGORIES = ['Semua', 'Makanan Berat', 'Kopi & Minuman', 'Camilan Viral',
 const MEAL_SLOTS: Array<'Semua' | MealSlot> = ['Semua', 'Sarapan', 'Makan Siang', 'Ngopi Sore', 'Makan Malam'];
 
 /**
+ * Pencarian Pilihan ala ShopeeFood: ubin bergambar yang langsung menyaring
+ * rekomendasi di bawah. Hanya kategori yang benar-benar punya menu di situs
+ * yang ditampilkan, supaya ketukan tidak berakhir di hasil kosong.
+ * Foto memakai gambar rekomendasi yang sudah ada (rute /images/...).
+ */
+const PENCARIAN_PILIHAN: Array<{ label: string; query: string; image: string }> = [
+  { label: 'Mie Gacoan', query: 'mie gacoan', image: '/images/mie-gacoan.jpg' },
+  { label: 'Udon', query: 'udon', image: '/images/marugame-beef-mala-udon.jpg' },
+  { label: 'Ayam Geprek', query: 'geprek', image: '/images/geprek-bensu-ayam-geprek.jpg' },
+  { label: 'KFC', query: 'kfc', image: '/images/kfc-doom-menu.jpg' },
+  { label: "McDonald's", query: 'mcdonald', image: '/images/mcdonalds-panas.jpg' },
+  { label: 'Pizza', query: 'pizza', image: '/images/pizza-hut-ramean.jpg' },
+  { label: "Domino's Pizza", query: 'domino', image: '/images/dominos-beli-1-gratis-1.jpg' },
+  { label: 'Mixue', query: 'mixue', image: '/images/mixue-sundae.jpg' },
+  { label: 'Kopi', query: 'kopi', image: '/images/kopi-kenangan-cheesecake.jpg' },
+  { label: 'Chatime', query: 'chatime', image: '/images/chatime-chocolate.jpg' },
+  { label: 'Richeese Factory', query: 'richeese', image: '/images/richeese-spicy-honey-butter.jpg' },
+  { label: 'Donat', query: 'donat', image: '/images/dunkin-donat-glaze.jpg' },
+  { label: 'Es Teh', query: 'es teh', image: '/images/es-teh-jasmine-milk-tea.jpg' },
+  { label: 'Burger', query: 'burger', image: '/images/burger-king-boss-whopper.jpg' },
+  { label: 'Nasi', query: 'nasi', image: '/images/solaria-nasi-ayam-katsu.jpg' },
+];
+
+/**
  * Tautan langsung ke satu rekomendasi: ?rekomendasi=<slug-resto> (atau id).
  * Membuka beranda dengan detail rekomendasi itu langsung tampil, supaya
  * tautannya bisa dibagikan ke Facebook/WhatsApp. Contoh: ?rekomendasi=mie-gacoan
@@ -503,6 +527,53 @@ export function PromoShowcaseView({ recommendations }: PromoShowcaseViewProps) {
               ))}
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* 2b. Pencarian Pilihan ala ShopeeFood */}
+      <section aria-label="Pencarian Pilihan" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 shadow-sm space-y-4">
+        <div>
+          <h2 className="text-lg font-bold tracking-tight text-slate-900">Pencarian Pilihan</h2>
+          <p className="mt-0.5 text-sm text-slate-600">Ketuk salah satu untuk langsung mencari menunya.</p>
+        </div>
+        <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+          {PENCARIAN_PILIHAN.map((tile) => (
+            <button
+              key={tile.label}
+              type="button"
+              onClick={() => {
+                setSearchQuery(tile.query);
+                setSelectedCategory('Semua');
+                setSelectedSlot('Semua');
+                trackGa4Event('search_promo', { query: tile.query, category: 'Semua' });
+                document.getElementById('perbandingan-promo')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="group flex flex-col items-center gap-2 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EE4D2D] rounded-xl"
+              aria-label={`Cari ${tile.label}`}
+            >
+              <span className="relative aspect-square w-full overflow-hidden rounded-xl bg-slate-100">
+                {!imgErrors[`pilihan:${tile.label}`] ? (
+                  <img
+                    src={tile.image}
+                    alt={tile.label}
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    onError={() =>
+                      setImgErrors((prev) => ({ ...prev, [`pilihan:${tile.label}`]: true }))
+                    }
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                ) : (
+                  <span className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#FFF4F1] to-slate-100 p-2">
+                    <Utensils className="h-6 w-6 text-[#EE4D2D]" />
+                  </span>
+                )}
+              </span>
+              <span className="text-xs sm:text-sm font-medium text-slate-800 leading-tight line-clamp-2">
+                {tile.label}
+              </span>
+            </button>
+          ))}
         </div>
       </section>
 
