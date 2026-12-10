@@ -429,13 +429,17 @@ const shopeeState = createShopeeAdminState();
  * tidak mensimulasikan konversi/komisi, dan tidak mengarang nilai order.
  * Atribusi ditangani oleh Shopee saat pengunjung mengklik tautan asli.
  */
-function recordAnonymousClick(params: {
-  menuId: string;
-  platform: AdPlatform;
-  subId?: string;
-  campaignName?: string;
-  city?: string;
-}) {
+async function recordAnonymousClick(
+  params: {
+    menuId: string;
+    platform: AdPlatform;
+    subId?: string;
+    campaignName?: string;
+    city?: string;
+  },
+  env: WorkerEnv
+) {
+  await Promise.all([loadClicksFromKV(env), loadWebsiteClicksFromKV(env)]);
   // Katalog demo dihapus: cari menu di rekomendasi asli; kalau tidak ada,
   // catat klik dengan id yang dikirim (tanpa mengarang merchant/menu).
   const found =
@@ -482,6 +486,8 @@ function recordAnonymousClick(params: {
   if (matchedCamp) {
     matchedCamp.clicks += 1;
   }
+
+  await Promise.all([persistClicksToKV(env), persistWebsiteClicksToKV(env)]);
 
   return { clickEvent, promo };
 }
@@ -871,6 +877,111 @@ async function callGeminiRest(env: WorkerEnv, prompt: string, useSearch = false)
   return { text, candidate: payload.candidates?.[0] };
 }
 
+// --- Persistensi log klik & tautan teroptimasi di KV (pola sama dengan artikel) ---
+// Sebelumnya `state.clicks` dan `state.optimizedLinks` murni in-memory, jadi
+// kena bug cross-isolate yang sama dengan insiden artikel 8 Des 2026: data
+// berbeda tergantung POP Cloudflare mana yang melayani request, dan hilang
+// total tiap restart/redeploy.
+const CLICKS_KV_KEY = 'clicks';
+const OPTIMIZED_LINKS_KV_KEY = 'optimized_links';
+
+function isValidClickArray(value: unknown): value is ClickEvent[] {
+  if (!Array.isArray(value)) return false;
+  return value.every(
+    (c) => c && typeof c === 'object' && typeof (c as ClickEvent).id === 'string' && typeof (c as ClickEvent).timestamp === 'string'
+  );
+}
+
+async function loadClicksFromKV(env: WorkerEnv): Promise<void> {
+  if (!env.XAJIAN_KV) return;
+  try {
+    const stored = await env.XAJIAN_KV.get(CLICKS_KV_KEY, 'json');
+    if (isValidClickArray(stored)) {
+      state.clicks = stored;
+    } else if (stored === null) {
+      state.clicks = [];
+    }
+  } catch {
+    // KV gagal dibaca: pakai cache in-memory isolate ini.
+  }
+}
+
+async function persistClicksToKV(env: WorkerEnv): Promise<boolean> {
+  if (!env.XAJIAN_KV) return false;
+  try {
+    await env.XAJIAN_KV.put(CLICKS_KV_KEY, JSON.stringify(state.clicks));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isValidOptimizedLinkArray(value: unknown): value is OptimizedLink[] {
+  if (!Array.isArray(value)) return false;
+  return value.every(
+    (l) => l && typeof l === 'object' && typeof (l as OptimizedLink).slug === 'string' && typeof (l as OptimizedLink).destinationUrl === 'string'
+  );
+}
+
+async function loadOptimizedLinksFromKV(env: WorkerEnv): Promise<void> {
+  if (!env.XAJIAN_KV) return;
+  try {
+    const stored = await env.XAJIAN_KV.get(OPTIMIZED_LINKS_KV_KEY, 'json');
+    if (isValidOptimizedLinkArray(stored)) {
+      state.optimizedLinks = stored;
+    } else if (stored === null) {
+      state.optimizedLinks = [];
+    }
+  } catch {
+    // KV gagal dibaca: pakai cache in-memory isolate ini.
+  }
+}
+
+async function persistOptimizedLinksToKV(env: WorkerEnv): Promise<boolean> {
+  if (!env.XAJIAN_KV) return false;
+  try {
+    await env.XAJIAN_KV.put(OPTIMIZED_LINKS_KV_KEY, JSON.stringify(state.optimizedLinks));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// --- Persistensi hitungan klik website Shopee (per tanggal+Sub-ID) di KV ---
+// Ini angka kolom "Klik website" di Laporan Shopee — dasar perbandingan
+// performa antar Sub-ID/angle konten. Sebelumnya hidup di `shopeeState`
+// in-memory saja, kena bug cross-isolate yang sama.
+const WEBSITE_CLICKS_KV_KEY = 'shopee_website_clicks';
+
+function isValidWebsiteClicksMap(value: unknown): value is Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.values(value as Record<string, unknown>).every((v) => typeof v === 'number');
+}
+
+async function loadWebsiteClicksFromKV(env: WorkerEnv): Promise<void> {
+  if (!env.XAJIAN_KV) return;
+  try {
+    const stored = await env.XAJIAN_KV.get(WEBSITE_CLICKS_KV_KEY, 'json');
+    if (isValidWebsiteClicksMap(stored)) {
+      shopeeState.websiteClicks = stored;
+    } else if (stored === null) {
+      shopeeState.websiteClicks = {};
+    }
+  } catch {
+    // KV gagal dibaca: pakai cache in-memory isolate ini.
+  }
+}
+
+async function persistWebsiteClicksToKV(env: WorkerEnv): Promise<boolean> {
+  if (!env.XAJIAN_KV) return false;
+  try {
+    await env.XAJIAN_KV.put(WEBSITE_CLICKS_KV_KEY, JSON.stringify(shopeeState.websiteClicks));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
@@ -1180,7 +1291,9 @@ export default {
       article.clicks += 1;
       await persistArticlesToKV(env);
       // Klik artikel juga masuk hitungan "Klik website" per (tanggal, Sub-ID).
+      await loadWebsiteClicksFromKV(env);
       countWebsiteClick(shopeeState, article.subId || '');
+      await persistWebsiteClicksToKV(env);
       return jsonResponse({ ok: true, clicks: article.clicks });
     }
 
@@ -1201,7 +1314,9 @@ export default {
       if (!rec) return jsonResponse({ error: 'Rekomendasi tidak ditemukan.' }, 404);
       rec.clicks += 1;
       await persistRecommendationsToKV(env);
+      await loadWebsiteClicksFromKV(env);
       countWebsiteClick(shopeeState, rec.subId || '');
+      await persistWebsiteClicksToKV(env);
       return jsonResponse({ ok: true, clicks: rec.clicks });
     }
 
@@ -1215,13 +1330,16 @@ export default {
       };
       const platform = body.platform || 'organic';
       // Hitungan klik anonim saja: tanpa cookie, tanpa redirect, tanpa simulasi konversi.
-      recordAnonymousClick({
-        menuId: body.menuId || '',
-        platform,
-        subId: body.subId,
-        campaignName: body.campaignName,
-        city: body.city,
-      });
+      await recordAnonymousClick(
+        {
+          menuId: body.menuId || '',
+          platform,
+          subId: body.subId,
+          campaignName: body.campaignName,
+          city: body.city,
+        },
+        env
+      );
       return jsonResponse({ ok: true });
     }
 
@@ -1229,6 +1347,7 @@ export default {
       const slug = pathname.slice('/api/r/'.length);
       const utmSource = (url.searchParams.get('utm_source') as AdPlatform) || 'organic';
       const subId = url.searchParams.get('sub_id') || slug || 'direct';
+      await loadOptimizedLinksFromKV(env);
       const link = state.optimizedLinks.find((l) => l.slug === slug);
       const promo = link
         ? state.promos.find((p) => p.merchant === link.merchant) ||
@@ -1236,15 +1355,21 @@ export default {
           state.promos[0]
         : state.promos[0];
 
-      if (link) link.clicks += 1;
+      if (link) {
+        link.clicks += 1;
+        await persistOptimizedLinksToKV(env);
+      }
 
       // Hitungan klik anonim saja — tanpa cookie, tanpa simulasi konversi.
-      recordAnonymousClick({
-        menuId: promo?.id || slug,
-        platform: link ? link.platform : utmSource,
-        subId,
-        campaignName: link ? link.campaignTag : 'Shortlink Redirect',
-      });
+      await recordAnonymousClick(
+        {
+          menuId: promo?.id || slug,
+          platform: link ? link.platform : utmSource,
+          subId,
+          campaignName: link ? link.campaignTag : 'Shortlink Redirect',
+        },
+        env
+      );
 
       const destination = link && isShopeeAffiliateUrl(link.destinationUrl) ? link.destinationUrl : null;
       const html = `<!doctype html>
@@ -1384,6 +1509,9 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       await loadArticlesFromKV(env);
       await loadRecommendationsFromKV(env);
       await loadPromosFromKV(env);
+      await loadClicksFromKV(env);
+      await loadOptimizedLinksFromKV(env);
+      await loadWebsiteClicksFromKV(env);
       return jsonResponse({
         state: { ...state, ga4MeasurementId: gaId },
       });
@@ -1397,6 +1525,9 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       await loadArticlesFromKV(env);
       await loadRecommendationsFromKV(env);
       await loadPromosFromKV(env);
+      await loadClicksFromKV(env);
+      await loadOptimizedLinksFromKV(env);
+      await loadWebsiteClicksFromKV(env);
       return jsonResponse({
         kvConfigured: Boolean(env.XAJIAN_KV),
         articlesInKV: state.articles.length,
@@ -1404,6 +1535,9 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
         recommendationsInKV: state.recommendations.length,
         publishedRecommendationsInKV: publicRecommendations().length,
         promosInKV: state.promos.length,
+        clicksInKV: state.clicks.length,
+        optimizedLinksInKV: state.optimizedLinks.length,
+        websiteClickKeysInKV: Object.keys(shopeeState.websiteClicks).length,
       });
     }
 
@@ -1551,6 +1685,7 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
     }
 
     if (pathname === '/api/admin/shopee/report' && request.method === 'GET') {
+      await loadWebsiteClicksFromKV(env);
       const result = await getShopeeReport(
         shopeeState,
         url.searchParams.get('start') || '',
@@ -1585,10 +1720,13 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       if (!randomPromo) {
         return jsonResponse({ error: 'Tidak ada rekomendasi untuk disimulasikan.' }, 400);
       }
-      const { clickEvent } = recordAnonymousClick({
-        menuId: randomPromo.id,
-        platform: body.platform || 'tiktok_ads',
-      });
+      const { clickEvent } = await recordAnonymousClick(
+        {
+          menuId: randomPromo.id,
+          platform: body.platform || 'tiktok_ads',
+        },
+        env
+      );
       return jsonResponse({ ok: true, clickEvent, notifications: state.notifications });
     }
 
@@ -1613,6 +1751,7 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
       if (!promo) {
         return jsonResponse({ error: 'Tidak ada menu untuk dioptimasi.' }, 400);
       }
+      await loadOptimizedLinksFromKV(env);
       const cleanTag = (body.campaignTag || 'promo_harian').toLowerCase().replace(/[^a-z0-9_]+/g, '_');
       const cleanSub = (body.subId || `${platform.split('_')[0]}_${promo.id.slice(3, 9)}`).toLowerCase().replace(/[^a-z0-9_]+/g, '_');
       const slug = `${platform.split('_')[0]}-${promo.id.slice(3, 9)}-${Date.now().toString().slice(-4)}`;
@@ -1631,7 +1770,8 @@ Kembalikan JSON persis: {"headline":"...","curatorNote":"...","slots":[{"mealSlo
         createdAt: new Date().toISOString(),
       };
       state.optimizedLinks.unshift(newLink);
-      return jsonResponse({ ok: true, link: newLink, optimizedLinks: state.optimizedLinks });
+      const kvPersisted = await persistOptimizedLinksToKV(env);
+      return jsonResponse({ ok: true, link: newLink, optimizedLinks: state.optimizedLinks, kvPersisted });
     }
 
     if (pathname === '/api/campaigns/toggle-bidding' && request.method === 'POST') {
