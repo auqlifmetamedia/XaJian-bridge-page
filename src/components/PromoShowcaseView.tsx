@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bike,
+  Check,
   Clock,
+  Copy,
   RefreshCw,
   Search,
   ShoppingBag,
@@ -32,6 +34,31 @@ interface PromoShowcaseViewProps {
 
 const CATEGORIES = ['Semua', 'Makanan Berat', 'Kopi & Minuman', 'Camilan Viral', 'Hemat Tanggal Tua'] as const;
 const MEAL_SLOTS: Array<'Semua' | MealSlot> = ['Semua', 'Sarapan', 'Makan Siang', 'Ngopi Sore', 'Makan Malam'];
+
+/**
+ * Tautan langsung ke satu rekomendasi: ?rekomendasi=<slug-resto> (atau id).
+ * Membuka beranda dengan detail rekomendasi itu langsung tampil, supaya
+ * tautannya bisa dibagikan ke Facebook/WhatsApp. Contoh: ?rekomendasi=mie-gacoan
+ */
+function slugifyMerchant(merchant: string): string {
+  return merchant
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function buildRecommendationLink(item: Recommendation): string {
+  return `${window.location.origin}/?rekomendasi=${encodeURIComponent(slugifyMerchant(item.merchant))}`;
+}
+
+function findRecommendationByParam(
+  items: Recommendation[],
+  param: string | null,
+): Recommendation | undefined {
+  if (!param) return undefined;
+  const wanted = param.trim().toLowerCase();
+  return items.find((item) => item.id === param || slugifyMerchant(item.merchant) === wanted);
+}
 
 /**
  * Cara pesan yang jujur: tidak ada klaim harga/diskon/voucher. Harga, promo,
@@ -75,6 +102,7 @@ export function PromoShowcaseView({ recommendations }: PromoShowcaseViewProps) {
 
   // Detail menu — tampilan utuh sebelum ke Shopee (bukan lompat langsung).
   const [activeDetailMenu, setActiveDetailMenu] = useState<Recommendation | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   // Daily AI Curation state
   const [curating, setCurating] = useState(false);
@@ -117,13 +145,58 @@ export function PromoShowcaseView({ recommendations }: PromoShowcaseViewProps) {
 
   const heroFeaturedDish = spotlightDishes[0] || recommendations[0];
 
+  const syncRecommendationParam = (item: Recommendation | null) => {
+    const params = new URLSearchParams(window.location.search);
+    if (item) {
+      params.set('rekomendasi', slugifyMerchant(item.merchant));
+    } else {
+      params.delete('rekomendasi');
+    }
+    const query = params.toString();
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
+    );
+  };
+
+  const closeDetail = () => {
+    setActiveDetailMenu(null);
+    setCopiedLink(false);
+    syncRecommendationParam(null);
+  };
+
   const openDetail = (item: Recommendation, triggerSource: string) => {
     setActiveDetailMenu(item);
+    setCopiedLink(false);
+    syncRecommendationParam(item);
     trackGa4Event('view_promo_detail', {
       merchant: item.merchant,
       menu_id: item.id,
       trigger_source: triggerSource,
     });
+  };
+
+  // Tautan langsung: ?rekomendasi=mie-gacoan (atau id) membuka detailnya
+  // begitu daftar rekomendasi termuat.
+  useEffect(() => {
+    if (recommendations.length === 0 || activeDetailMenu) return;
+    const target = findRecommendationByParam(
+      recommendations,
+      new URLSearchParams(window.location.search).get('rekomendasi'),
+    );
+    if (target) openDetail(target, 'deep_link');
+  }, [recommendations]);
+
+  const handleCopyRecommendationLink = async (item: Recommendation) => {
+    const link = buildRecommendationLink(item);
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      window.prompt('Salin tautan rekomendasi ini:', link);
+    }
   };
 
   /**
@@ -719,7 +792,7 @@ export function PromoShowcaseView({ recommendations }: PromoShowcaseViewProps) {
           role="dialog"
           aria-modal="true"
           aria-label={activeDetailMenu.menuName}
-          onClick={() => setActiveDetailMenu(null)}
+          onClick={() => closeDetail()}
         >
           <div
             className="relative w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl border border-slate-200"
@@ -742,7 +815,7 @@ export function PromoShowcaseView({ recommendations }: PromoShowcaseViewProps) {
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
               <button
                 type="button"
-                onClick={() => setActiveDetailMenu(null)}
+                onClick={() => closeDetail()}
                 className="absolute top-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/75 transition-colors"
                 aria-label="Tutup detail menu"
               >
@@ -774,13 +847,22 @@ export function PromoShowcaseView({ recommendations }: PromoShowcaseViewProps) {
                 type="button"
                 onClick={() => {
                   const item = activeDetailMenu;
-                  setActiveDetailMenu(null);
+                  closeDetail();
                   handleCheckPromo(item);
                 }}
                 className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#EE4D2D] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#D73E1F] transition-colors shadow-sm"
               >
                 <ShoppingBag className="h-4 w-4" />
                 <span>Cek promo hari ini di Shopee</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleCopyRecommendationLink(activeDetailMenu)}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                {copiedLink ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+                <span>{copiedLink ? 'Tautan disalin' : 'Salin tautan rekomendasi ini'}</span>
               </button>
             </div>
           </div>
